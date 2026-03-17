@@ -16,7 +16,6 @@ final class AppViewModel: ObservableObject {
 
     private let conversionService: ImageConversionServing
     private var currentConversionTask: Task<ConversionSummary, Never>?
-    private var estimatedOriginalFileSizesByPath: [String: Int64] = [:]
 
     init(conversionService: ImageConversionServing = ImageConversionService()) {
         self.conversionService = conversionService
@@ -102,20 +101,15 @@ final class AppViewModel: ObservableObject {
             processedImages = 0
             originalBatchSizeBytes = 0
             currentBatchSizeBytes = 0
-            estimatedOriginalFileSizesByPath = [:]
             summary = ConversionSummary()
             return
         }
 
-        let estimatedSizes = conversionService.fileSizes(for: images)
-        let originalSize = estimatedSizes.values.reduce(0, +)
-
         isProcessing = true
         totalImages = images.count
         processedImages = 0
-        originalBatchSizeBytes = originalSize
-        currentBatchSizeBytes = originalSize
-        estimatedOriginalFileSizesByPath = estimatedSizes
+        originalBatchSizeBytes = 0
+        currentBatchSizeBytes = 0
         statusText = "Processing images..."
         summary = ConversionSummary()
 
@@ -123,7 +117,7 @@ final class AppViewModel: ObservableObject {
         let currentQuality = quality
         let service = conversionService
         let total = images.count
-        let progressSink = ProgressSink(viewModel: self, totalImages: total)
+        let progressSink = ProgressSink(viewModel: self)
 
         let conversionTask = Task.detached(priority: .userInitiated) {
             await service.convert(urls: images, format: currentFormat, quality: currentQuality) { result in
@@ -138,7 +132,6 @@ final class AppViewModel: ObservableObject {
         self.summary = finalSummary
         currentConversionTask = nil
         isProcessing = false
-        estimatedOriginalFileSizesByPath = [:]
 
         if wasCancelled {
             statusText = "Cancelled after \(processedImages) of \(totalImages) image\(totalImages == 1 ? "" : "s")."
@@ -152,12 +145,9 @@ final class AppViewModel: ObservableObject {
         currentConversionTask?.cancel()
     }
 
-    fileprivate func apply(result: ConversionResult, totalImages: Int) {
+    fileprivate func apply(result: ConversionResult) {
         processedImages += 1
-        let sourcePath = result.sourceURL.standardizedFileURL.path
-        let estimatedOriginalSize = estimatedOriginalFileSizesByPath.removeValue(forKey: sourcePath) ?? 0
-        originalBatchSizeBytes += result.originalSizeBytes - estimatedOriginalSize
-        currentBatchSizeBytes -= estimatedOriginalSize
+        originalBatchSizeBytes += result.originalSizeBytes
         currentBatchSizeBytes += result.resultingSizeBytes
 
         switch result.status {
@@ -183,15 +173,13 @@ final class AppViewModel: ObservableObject {
 
 private final class ProgressSink: @unchecked Sendable {
     weak var viewModel: AppViewModel?
-    let totalImages: Int
 
-    init(viewModel: AppViewModel, totalImages: Int) {
+    init(viewModel: AppViewModel) {
         self.viewModel = viewModel
-        self.totalImages = totalImages
     }
 
     func send(_ result: ConversionResult) async {
-        await viewModel?.apply(result: result, totalImages: totalImages)
+        await viewModel?.apply(result: result)
     }
 }
 

@@ -25,8 +25,8 @@ struct AppViewModelTests {
         #expect(viewModel.summary.failed == 0)
         #expect(viewModel.isProcessing)
         #expect(viewModel.statusText == "Processing images...")
-        #expect(viewModel.originalBatchSizeBytes == 20_000_000)
-        #expect(viewModel.currentBatchSizeBytes == 18_000_000)
+        #expect(viewModel.originalBatchSizeBytes == 10_000_000)
+        #expect(viewModel.currentBatchSizeBytes == 8_000_000)
 
         await gate.releaseOne()
         await waitUntil { viewModel.processedImages == 2 }
@@ -120,7 +120,7 @@ struct AppViewModelTests {
         #expect(viewModel.summary.skipped == 0)
         #expect(viewModel.summary.failed == 0)
         #expect(viewModel.statusText == "Cancelled after 1 of 3 images.")
-        #expect(viewModel.savedSpaceText == "Original size 20 MB, Converted size 18 MB. Total savings 10%")
+        #expect(viewModel.savedSpaceText == "Original size 10 MB, Converted size 8 MB. Total savings 20%")
     }
 
     @Test
@@ -147,7 +147,7 @@ struct AppViewModelTests {
         }
 
         await waitUntil { viewModel.processedImages == 1 }
-        #expect(viewModel.savedSpaceText == "Original size 20 MB, Converted size 18 MB. Total savings 10%")
+        #expect(viewModel.savedSpaceText == "Original size 10 MB, Converted size 8 MB. Total savings 20%")
 
         await gate.releaseOne()
         await task.value
