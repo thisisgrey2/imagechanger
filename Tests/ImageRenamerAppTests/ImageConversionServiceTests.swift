@@ -1,0 +1,380 @@
+import Foundation
+import ImageIO
+import Testing
+import UniformTypeIdentifiers
+@testable import ImageRenamerApp
+
+struct ImageConversionServiceTests {
+    @Test
+    func outputFormatMappingsAreCorrect() {
+        #expect(OutputFormat.png.fileExtension == "png")
+        #expect(OutputFormat.heic.fileExtension == "heic")
+        #expect(OutputFormat.jpg.fileExtension == "jpg")
+        #expect(OutputFormat.png.supportsQuality == false)
+        #expect(OutputFormat.heic.supportsQuality)
+        #expect(OutputFormat.jpg.supportsQuality)
+        #expect(OutputFormat.jpg.matches(pathExtension: "jpeg"))
+        #expect(OutputFormat.heic.matches(pathExtension: "heif"))
+    }
+
+    @Test
+    func recursiveDiscoveryCollectsSupportedImagesOnly() throws {
+        let root = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let nested = root.appendingPathComponent("nested")
+        try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
+
+        let topImage = root.appendingPathComponent("top.jpg")
+        let nestedImage = nested.appendingPathComponent("inner.png")
+        let ignored = nested.appendingPathComponent("notes.txt")
+
+        FileManager.default.createFile(atPath: topImage.path, contents: Data())
+        FileManager.default.createFile(atPath: nestedImage.path, contents: Data())
+        FileManager.default.createFile(atPath: ignored.path, contents: Data())
+
+        let service = ImageConversionService()
+        let discovered = service.expandDroppedItems([root]).map(\.standardizedFileURL)
+
+        #expect(discovered.count == 2)
+        #expect(discovered.contains(topImage.standardizedFileURL))
+        #expect(discovered.contains(nestedImage.standardizedFileURL))
+    }
+
+    @Test
+    func conflictSkipsAndKeepsOriginalUntouched() throws {
+        let source = URL(fileURLWithPath: "/tmp/example.png")
+        let destination = URL(fileURLWithPath: "/tmp/example.jpg")
+        let fileSystem = MockFileSystem(existingPaths: [destination.path])
+        let finderMetadataService = MockFinderMetadataService()
+        let encoder = MockImageEncoder()
+        let service = ImageConversionService(
+            fileSystem: fileSystem,
+            finderMetadataService: finderMetadataService,
+            imageEncoder: encoder
+        )
+
+        let result = service.convertSingle(url: source, format: .jpg, quality: 0.8)
+
+        #expect(result.status == .skipped)
+        #expect(encoder.convertedInputs.isEmpty)
+        #expect(fileSystem.trashedItems.isEmpty)
+        #expect(finderMetadataService.appliedMetadata.isEmpty)
+    }
+
+    @Test
+    func originalIsTrashedOnlyAfterSuccessfulWrite() {
+        let source = URL(fileURLWithPath: "/tmp/photo.png")
+        let destination = URL(fileURLWithPath: "/tmp/photo.heic")
+        let fileSystem = MockFileSystem()
+        let finderMetadataService = MockFinderMetadataService(
+            storedMetadata: [
+                source: FileMetadata(
+                    tagNames: ["Client"],
+                    labelNumber: 6,
+                    creationDate: Date(timeIntervalSince1970: 10),
+                    contentModificationDate: Date(timeIntervalSince1970: 20),
+                    userTagsData: Data([0x01]),
+                    finderInfoData: Data([0x02]),
+                    finderCommentData: Data([0x03])
+                ),
+            ]
+        )
+        let encoder = MockImageEncoder()
+        let service = ImageConversionService(
+            fileSystem: fileSystem,
+            finderMetadataService: finderMetadataService,
+            imageEncoder: encoder
+        )
+
+        let result = service.convertSingle(url: source, format: .heic, quality: 0.75)
+
+        #expect(result.status == .converted)
+        #expect(encoder.convertedInputs.count == 1)
+        #expect(encoder.convertedInputs.first?.0 == source)
+        #expect(encoder.convertedInputs.first?.1 == destination)
+        #expect(encoder.convertedInputs.first?.2 == .heic)
+        #expect(finderMetadataService.appliedMetadata[destination]?.tagNames == ["Client"])
+        #expect(finderMetadataService.appliedMetadata[destination]?.labelNumber == 6)
+        #expect(finderMetadataService.appliedMetadata[destination]?.creationDate == Date(timeIntervalSince1970: 10))
+        #expect(finderMetadataService.appliedMetadata[destination]?.contentModificationDate == Date(timeIntervalSince1970: 20))
+        #expect(finderMetadataService.appliedMetadata[destination]?.finderCommentData == Data([0x03]))
+        #expect(fileSystem.trashedItems == [source])
+    }
+
+    @Test
+    func sourceIsMaterializedBeforeConversionStarts() {
+        let source = URL(fileURLWithPath: "/tmp/photo.png")
+        let fileSystem = MockFileSystem()
+        let finderMetadataService = MockFinderMetadataService()
+        let encoder = MockImageEncoder()
+        let service = ImageConversionService(
+            fileSystem: fileSystem,
+            finderMetadataService: finderMetadataService,
+            imageEncoder: encoder
+        )
+
+        let result = service.convertSingle(url: source, format: .heic, quality: 0.75)
+
+        #expect(result.status == .converted)
+        #expect(fileSystem.materializedItems == [source])
+    }
+
+    @Test
+    func failedConversionKeepsOriginalFile() {
+        let source = URL(fileURLWithPath: "/tmp/bad.png")
+        let fileSystem = MockFileSystem()
+        let finderMetadataService = MockFinderMetadataService()
+        let encoder = MockImageEncoder(shouldThrow: true)
+        let service = ImageConversionService(
+            fileSystem: fileSystem,
+            finderMetadataService: finderMetadataService,
+            imageEncoder: encoder
+        )
+
+        let result = service.convertSingle(url: source, format: .jpg, quality: 0.8)
+
+        #expect(result.status == .failed)
+        #expect(fileSystem.trashedItems.isEmpty)
+        #expect(finderMetadataService.appliedMetadata.isEmpty)
+    }
+
+    @Test
+    func metadataCopyFailureKeepsConversionSuccessful() {
+        let source = URL(fileURLWithPath: "/tmp/tagged.png")
+        let fileSystem = MockFileSystem()
+        let finderMetadataService = MockFinderMetadataService(
+            storedMetadata: [
+                source: FileMetadata(tagNames: ["Keep"], labelNumber: 2, creationDate: nil, contentModificationDate: nil, userTagsData: nil, finderInfoData: nil, finderCommentData: nil),
+            ],
+            applyShouldThrow: true
+        )
+        let encoder = MockImageEncoder()
+        let service = ImageConversionService(
+            fileSystem: fileSystem,
+            finderMetadataService: finderMetadataService,
+            imageEncoder: encoder
+        )
+
+        let result = service.convertSingle(url: source, format: .jpg, quality: 0.8)
+
+        #expect(result.status == .failed)
+        #expect(fileSystem.trashedItems.isEmpty)
+        #expect(result.message == ImageConversionError.metadataPreservationFailed.localizedDescription)
+    }
+
+    @Test
+    func metadataReadFailureKeepsConversionFailedAndOriginalUntouched() {
+        let source = URL(fileURLWithPath: "/tmp/tagged.png")
+        let fileSystem = MockFileSystem()
+        let finderMetadataService = MockFinderMetadataService(
+            metadataShouldThrow: true
+        )
+        let encoder = MockImageEncoder()
+        let service = ImageConversionService(
+            fileSystem: fileSystem,
+            finderMetadataService: finderMetadataService,
+            imageEncoder: encoder
+        )
+
+        let result = service.convertSingle(url: source, format: .jpg, quality: 0.8)
+
+        #expect(result.status == .failed)
+        #expect(fileSystem.trashedItems.isEmpty)
+    }
+
+    @Test
+    func defaultImageEncoderPreservesEmbeddedMetadata() throws {
+        let source = try makeTemporaryDirectory().appendingPathComponent("source.jpg")
+        let destination = source.deletingLastPathComponent().appendingPathComponent("output.heic")
+        defer { try? FileManager.default.removeItem(at: source.deletingLastPathComponent()) }
+
+        try writeTestImage(
+            to: source,
+            type: UTType.jpeg.identifier as CFString,
+            metadata: makeTestMetadata(),
+            properties: [
+                kCGImagePropertyTIFFDictionary: [
+                    kCGImagePropertyTIFFSoftware: "ImageReformatterTests",
+                ],
+                kCGImagePropertyDPIWidth: 144,
+                kCGImagePropertyDPIHeight: 144,
+            ]
+        )
+
+        try DefaultImageEncoder().convertImage(at: source, to: destination, format: .heic, quality: 0.8)
+
+        guard let imageSource = CGImageSourceCreateWithURL(destination as CFURL, nil) else {
+            Issue.record("Could not read converted image.")
+            return
+        }
+
+        let properties = CGImageSourceCopyPropertiesAtIndex(imageSource, 0, nil) as? [CFString: Any]
+        let metadata = CGImageSourceCopyMetadataAtIndex(imageSource, 0, nil)
+        let software = ((properties?[kCGImagePropertyTIFFDictionary] as? [CFString: Any])?[kCGImagePropertyTIFFSoftware] as? String)
+
+        #expect(software == "ImageReformatterTests")
+        #expect((properties?[kCGImagePropertyDPIWidth] as? Double) == 144)
+        #expect(metadata != nil)
+    }
+
+    @Test
+    func realServiceConvertsPngToHeicAndRemovesOriginalFromFolder() throws {
+        let root = try makeTemporaryDirectory()
+        let source = root.appendingPathComponent("source.png")
+        let destination = root.appendingPathComponent("source.heic")
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        try writeTestImage(
+            to: source,
+            type: UTType.png.identifier as CFString,
+            metadata: makeTestMetadata(),
+            properties: [:]
+        )
+
+        let result = ImageConversionService().convertSingle(url: source, format: .heic, quality: 0.8)
+
+        #expect(result.status == .converted)
+        #expect(FileManager.default.fileExists(atPath: destination.path))
+        #expect(FileManager.default.fileExists(atPath: source.path) == false)
+    }
+}
+
+private func makeTemporaryDirectory() throws -> URL {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    return root
+}
+
+private final class MockFileSystem: FileSystemServing, @unchecked Sendable {
+    var existingPaths: Set<String>
+    var materializedItems: [URL] = []
+    var trashedItems: [URL] = []
+    var fileSizes: [URL: Int64]
+
+    init(existingPaths: Set<String> = [], fileSizes: [URL: Int64] = [:]) {
+        self.existingPaths = existingPaths
+        self.fileSizes = fileSizes
+    }
+
+    func fileExists(atPath path: String) -> Bool {
+        existingPaths.contains(path)
+    }
+
+    func materializeItemIfNeeded(at url: URL) throws {
+        materializedItems.append(url)
+    }
+
+    func fileSize(at url: URL) -> Int64 {
+        fileSizes[url] ?? 0
+    }
+
+    func enumerator(at url: URL, includingPropertiesForKeys keys: [URLResourceKey]?) -> FileManager.DirectoryEnumerator? {
+        FileManager.default.enumerator(at: url, includingPropertiesForKeys: keys)
+    }
+
+    func trashItem(at url: URL) throws {
+        trashedItems.append(url)
+    }
+}
+
+private final class MockFinderMetadataService: FinderMetadataServing, @unchecked Sendable {
+    let storedMetadata: [URL: FileMetadata]
+    var appliedMetadata: [URL: FileMetadata] = [:]
+    let metadataShouldThrow: Bool
+    let applyShouldThrow: Bool
+
+    init(
+        storedMetadata: [URL: FileMetadata] = [:],
+        metadataShouldThrow: Bool = false,
+        applyShouldThrow: Bool = false
+    ) {
+        self.storedMetadata = storedMetadata
+        self.metadataShouldThrow = metadataShouldThrow
+        self.applyShouldThrow = applyShouldThrow
+    }
+
+    func metadata(for url: URL) throws -> FileMetadata {
+        if metadataShouldThrow {
+            throw ImageConversionError.metadataPreservationFailed
+        }
+
+        return storedMetadata[url] ?? FileMetadata(
+            tagNames: [],
+            labelNumber: nil,
+            creationDate: nil,
+            contentModificationDate: nil,
+            userTagsData: nil,
+            finderInfoData: nil,
+            finderCommentData: nil
+        )
+    }
+
+    func applyMetadata(_ metadata: FileMetadata, to url: URL) throws {
+        if applyShouldThrow {
+            throw ImageConversionError.metadataPreservationFailed
+        }
+
+        appliedMetadata[url] = metadata
+    }
+}
+
+private final class MockImageEncoder: ImageEncoding, @unchecked Sendable {
+    var convertedInputs: [(URL, URL, OutputFormat)] = []
+    private let shouldThrow: Bool
+
+    init(shouldThrow: Bool = false) {
+        self.shouldThrow = shouldThrow
+    }
+
+    func convertImage(at sourceURL: URL, to destinationURL: URL, format: OutputFormat, quality: Double) throws {
+        if shouldThrow {
+            throw ImageConversionError.finalizeFailed
+        }
+
+        convertedInputs.append((sourceURL, destinationURL, format))
+    }
+}
+
+private func makeTestMetadata() -> CGImageMetadata {
+    let metadata = CGImageMetadataCreateMutable()
+    CGImageMetadataSetValueMatchingImageProperty(
+        metadata,
+        kCGImagePropertyExifDictionary,
+        kCGImagePropertyExifUserComment,
+        "Preserve me" as CFString
+    )
+    return metadata
+}
+
+private func writeTestImage(
+    to url: URL,
+    type: CFString,
+    metadata: CGImageMetadata,
+    properties: [CFString: Any]
+) throws {
+    guard let destination = CGImageDestinationCreateWithURL(url as CFURL, type, 1, nil) else {
+        throw ImageConversionError.unwritableDestination
+    }
+
+    let colorSpace = CGColorSpaceCreateDeviceRGB()
+    guard let context = CGContext(
+        data: nil,
+        width: 2,
+        height: 2,
+        bitsPerComponent: 8,
+        bytesPerRow: 0,
+        space: colorSpace,
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+    ),
+        let image = context.makeImage()
+    else {
+        throw ImageConversionError.unreadableSource
+    }
+
+    CGImageDestinationAddImageAndMetadata(destination, image, metadata, properties as CFDictionary)
+
+    guard CGImageDestinationFinalize(destination) else {
+        throw ImageConversionError.finalizeFailed
+    }
+}

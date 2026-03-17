@@ -1,0 +1,93 @@
+#!/bin/zsh
+
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+APP_NAME="ImageChanger"
+EXECUTABLE_NAME="ImageRenamerApp"
+DIST_DIR="$ROOT_DIR/dist"
+APP_DIR="$DIST_DIR/$APP_NAME.app"
+CONTENTS_DIR="$APP_DIR/Contents"
+MACOS_DIR="$CONTENTS_DIR/MacOS"
+RESOURCES_DIR="$CONTENTS_DIR/Resources"
+INFO_PLIST="$CONTENTS_DIR/Info.plist"
+ZIP_PATH="$DIST_DIR/$APP_NAME.zip"
+EXECUTABLE_PATH="$ROOT_DIR/.build/release/$EXECUTABLE_NAME"
+ICON_SOURCE_PNG="$ROOT_DIR/Assets/AppIcon.png"
+ICONSET_DIR="$DIST_DIR/AppIcon.iconset"
+ICON_ICNS="$RESOURCES_DIR/AppIcon.icns"
+
+mkdir -p "$MACOS_DIR"
+rm -rf "$APP_DIR"
+rm -rf "$ICONSET_DIR"
+rm -f "$DIST_DIR/ImageRenamerApp.zip"
+rm -rf "$DIST_DIR/ImageRenamerApp.app"
+mkdir -p "$MACOS_DIR" "$RESOURCES_DIR"
+
+if [[ ! -x "$EXECUTABLE_PATH" ]]; then
+  echo "Missing release executable at $EXECUTABLE_PATH" >&2
+  echo "Run 'swift build -c release' first." >&2
+  exit 1
+fi
+
+if [[ ! -f "$ICON_SOURCE_PNG" ]]; then
+  echo "Missing app icon source PNG at $ICON_SOURCE_PNG" >&2
+  exit 1
+fi
+
+cp "$EXECUTABLE_PATH" "$MACOS_DIR/$EXECUTABLE_NAME"
+mkdir -p "$ICONSET_DIR"
+
+for size in 16 32 128 256 512; do
+  sips -z "$size" "$size" "$ICON_SOURCE_PNG" --out "$ICONSET_DIR/icon_${size}x${size}.png" >/dev/null
+done
+
+for size in 16 32 128 256 512; do
+  double_size=$((size * 2))
+  sips -z "$double_size" "$double_size" "$ICON_SOURCE_PNG" --out "$ICONSET_DIR/icon_${size}x${size}@2x.png" >/dev/null
+done
+
+iconutil -c icns "$ICONSET_DIR" -o "$ICON_ICNS"
+
+cat > "$INFO_PLIST" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleDevelopmentRegion</key>
+  <string>en</string>
+  <key>CFBundleDisplayName</key>
+  <string>ImageChanger</string>
+  <key>CFBundleExecutable</key>
+  <string>ImageRenamerApp</string>
+  <key>CFBundleIconFile</key>
+  <string>AppIcon</string>
+  <key>CFBundleIdentifier</key>
+  <string>com.grey.imagechanger</string>
+  <key>CFBundleInfoDictionaryVersion</key>
+  <string>6.0</string>
+  <key>CFBundleName</key>
+  <string>ImageChanger</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>CFBundleShortVersionString</key>
+  <string>1.0</string>
+  <key>CFBundleVersion</key>
+  <string>1</string>
+  <key>LSMinimumSystemVersion</key>
+  <string>13.0</string>
+  <key>NSHighResolutionCapable</key>
+  <true/>
+</dict>
+</plist>
+PLIST
+
+xattr -cr "$APP_DIR"
+codesign --force --deep --sign - "$APP_DIR"
+rm -f "$ZIP_PATH"
+ditto -c -k --sequesterRsrc --keepParent "$APP_DIR" "$ZIP_PATH"
+rm -rf "$ICONSET_DIR"
+
+echo "Packaged app:"
+echo "  $APP_DIR"
+echo "  $ZIP_PATH"
