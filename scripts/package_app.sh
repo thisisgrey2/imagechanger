@@ -17,6 +17,8 @@ ICON_SOURCE_PNG="$ROOT_DIR/Assets/AppIcon.png"
 ICONSET_DIR="$DIST_DIR/AppIcon.iconset"
 ICON_ICNS="$RESOURCES_DIR/AppIcon.icns"
 
+swift build -c release --package-path "$ROOT_DIR"
+
 mkdir -p "$MACOS_DIR"
 rm -rf "$APP_DIR"
 rm -rf "$ICONSET_DIR"

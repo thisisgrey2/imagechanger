@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 struct ContentView: View {
@@ -39,12 +40,6 @@ struct ContentView: View {
                     .foregroundStyle(viewModel.selectedFormat.supportsQuality ? .primary : .secondary)
             }
 
-            if !viewModel.selectedFormat.supportsQuality {
-                Text("PNG ignores quality")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 12) {
                     ProgressView(value: viewModel.progressValue)
@@ -64,17 +59,12 @@ struct ContentView: View {
                     .foregroundStyle(.secondary)
             }
 
-            Text(viewModel.statusText)
-                .font(.callout)
-                .foregroundStyle(.secondary)
-
             VStack(alignment: .leading, spacing: 4) {
                 Text("Saved space")
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
-                Text(viewModel.savedSpaceText)
-                    .font(.callout)
+                savedSpaceLine
                     .foregroundStyle(.primary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -87,6 +77,28 @@ struct ContentView: View {
             SummaryBadge(title: "Skipped", count: viewModel.summary.skipped, tint: .orange)
             SummaryBadge(title: "Failed", count: viewModel.summary.failed, tint: .red)
         }
+    }
+
+    private var savedSpaceLine: Text {
+        guard viewModel.hasSavedSpaceData else {
+            return Text("0").font(.callout)
+        }
+
+        return Text("Original size ").font(.callout) +
+            Text(viewModel.formattedOriginalSizeValue).font(.monoCallout) +
+            Text(" MB, Converted size ").font(.callout) +
+            Text(viewModel.formattedConvertedSizeValue).font(.monoCallout) +
+            Text(" MB. Total savings ").font(.callout) +
+            Text(viewModel.formattedSavingsPercentageValue).font(.monoCallout) +
+            Text("%").font(.callout)
+    }
+}
+
+private extension Font {
+    static var monoCallout: Font {
+        let size = NSFont.preferredFont(forTextStyle: .callout).pointSize
+        let monoFont = NSFont(name: "Menlo", size: size) ?? NSFont.monospacedSystemFont(ofSize: size, weight: .regular)
+        return Font(monoFont)
     }
 }
 

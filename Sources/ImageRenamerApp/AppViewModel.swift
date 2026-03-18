@@ -35,9 +35,23 @@ final class AppViewModel: ObservableObject {
             return "0"
         }
 
-        let savingsRatio = max(0, Double(originalBatchSizeBytes - currentBatchSizeBytes) / Double(originalBatchSizeBytes))
+        return "Original size \(formattedOriginalSizeValue) MB, Converted size \(formattedConvertedSizeValue) MB. Total savings \(formattedSavingsPercentageValue)%"
+    }
 
-        return "Original size \(formatMegabytes(originalBatchSizeBytes)), Converted size \(formatMegabytes(currentBatchSizeBytes)). Total savings \(Int((savingsRatio * 100).rounded()))%"
+    var hasSavedSpaceData: Bool {
+        originalBatchSizeBytes > 0
+    }
+
+    var formattedOriginalSizeValue: String {
+        formatMegabyteValue(originalBatchSizeBytes)
+    }
+
+    var formattedConvertedSizeValue: String {
+        formatMegabyteValue(currentBatchSizeBytes)
+    }
+
+    var formattedSavingsPercentageValue: String {
+        String(Int((savingsRatio * 100).rounded()))
     }
 
     func handleDrop(providers: [NSItemProvider]) -> Bool {
@@ -160,14 +174,14 @@ final class AppViewModel: ObservableObject {
         }
     }
 
-    private func formatMegabytes(_ bytes: Int64) -> String {
-        let formatter = ByteCountFormatter()
-        formatter.allowedUnits = [.useMB]
-        formatter.countStyle = .file
-        formatter.includesUnit = true
-        formatter.isAdaptive = false
-        formatter.zeroPadsFractionDigits = false
-        return formatter.string(fromByteCount: bytes)
+    private var savingsRatio: Double {
+        guard originalBatchSizeBytes > 0 else { return 0 }
+        return max(0, Double(originalBatchSizeBytes - currentBatchSizeBytes) / Double(originalBatchSizeBytes))
+    }
+
+    private func formatMegabyteValue(_ bytes: Int64) -> String {
+        let megabytes = Double(bytes) / 1_000_000
+        return String(format: "%.2f", locale: Locale(identifier: "en_US_POSIX"), megabytes)
     }
 }
 

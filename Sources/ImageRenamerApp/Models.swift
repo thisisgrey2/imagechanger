@@ -2,8 +2,8 @@ import Foundation
 import UniformTypeIdentifiers
 
 enum OutputFormat: String, CaseIterable, Identifiable, Sendable {
-    case png
     case heic
+    case png
     case jpg
 
     var id: String { rawValue }
