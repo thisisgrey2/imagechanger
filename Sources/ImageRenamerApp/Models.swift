@@ -1,48 +1,6 @@
 import Foundation
 import UniformTypeIdentifiers
 
-enum DroppedItemDisposition: Sendable {
-    case directory
-    case supportedImage
-    case ignoredVideo
-    case unsupported
-}
-
-enum InputFileClassifier {
-    static let supportedImageExtensions: Set<String> = [
-        "avif", "bmp", "gif", "heic", "heif", "jpeg", "jpg", "png", "psd", "tif", "tiff", "webp",
-    ]
-
-    static func disposition(for url: URL) -> DroppedItemDisposition {
-        let resourceValues = try? url.resourceValues(forKeys: [.contentTypeKey, .isDirectoryKey])
-        let pathExtension = url.pathExtension.lowercased()
-
-        if resourceValues?.isDirectory == true {
-            return .directory
-        }
-
-        if let contentType = resourceValues?.contentType, isVideoType(contentType) {
-            return .ignoredVideo
-        }
-
-        if let fallbackType = UTType(filenameExtension: pathExtension), isVideoType(fallbackType) {
-            return .ignoredVideo
-        }
-
-        guard supportedImageExtensions.contains(pathExtension) else {
-            return .unsupported
-        }
-
-        return .supportedImage
-    }
-
-    private static func isVideoType(_ contentType: UTType) -> Bool {
-        contentType.conforms(to: .movie) ||
-            contentType.conforms(to: .video) ||
-            contentType.conforms(to: .audiovisualContent)
-    }
-}
-
 enum OutputFormat: String, CaseIterable, Identifiable, Sendable {
     case heic
     case png

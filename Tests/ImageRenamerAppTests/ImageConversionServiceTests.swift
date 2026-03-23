@@ -68,9 +68,53 @@ struct ImageConversionServiceTests {
         #expect(encoder.convertedInputs.count == 1)
         #expect(encoder.convertedInputs.first?.0 == source)
         #expect(encoder.convertedInputs.first?.1 != destination)
-        #expect(encoder.convertedInputs.first?.1.pathExtension == "tmp")
+        #expect(encoder.convertedInputs.first?.1.lastPathComponent.hasPrefix(".imgchanger-") == true)
+        #expect(encoder.convertedInputs.first?.1.pathExtension == "jpg")
         #expect(fileSystem.replacedItems == [destination])
         #expect(fileSystem.trashedItems == [source])
+    }
+
+    @Test
+    func overwriteTemporaryFilenameStaysShortForVeryLongDestinationNames() {
+        let longBaseName = String(repeating: "a", count: 170)
+        let source = URL(fileURLWithPath: "/tmp/\(longBaseName).png")
+        let destination = URL(fileURLWithPath: "/tmp/\(longBaseName).jpg")
+        let fileSystem = MockFileSystem(existingPaths: [destination.path])
+        let service = ImageConversionService(
+            fileSystem: fileSystem,
+            finderMetadataService: MockFinderMetadataService(),
+            imageEncoder: MockImageEncoder()
+        )
+
+        let result = service.convertSingle(url: source, format: .jpg, quality: 0.8)
+
+        #expect(result.status == .converted)
+
+        let replacedWriteURL = fileSystem.lastReplacementWriteURL
+        #expect(replacedWriteURL != nil)
+        #expect(replacedWriteURL?.lastPathComponent.hasPrefix(".imgchanger-") == true)
+        #expect(replacedWriteURL?.pathExtension == "jpg")
+        #expect((replacedWriteURL?.lastPathComponent.count ?? 0) < 80)
+    }
+
+    @Test
+    func veryLongSourceNamesUseShortenedFinalDestinationNames() {
+        let longBaseName = String(repeating: "poster-", count: 40)
+        let source = URL(fileURLWithPath: "/tmp/\(longBaseName).webp")
+        let service = ImageConversionService(
+            fileSystem: MockFileSystem(),
+            finderMetadataService: MockFinderMetadataService(),
+            imageEncoder: MockImageEncoder()
+        )
+
+        let result = service.convertSingle(url: source, format: .heic, quality: 0.8)
+
+        #expect(result.status == .converted)
+        #expect(result.destinationURL != nil)
+        #expect(result.destinationURL?.pathExtension == "heic")
+        #expect((result.destinationURL?.lastPathComponent.lengthOfBytes(using: .utf8) ?? 0) <= 180)
+        #expect(result.destinationURL?.lastPathComponent != "\(longBaseName).heic")
+        #expect(result.destinationURL?.lastPathComponent.contains("-") == true)
     }
 
     @Test
@@ -169,13 +213,14 @@ struct ImageConversionServiceTests {
 
         let result = service.convertSingle(url: source, format: .jpg, quality: 0.8)
 
-        #expect(result.status == .failed)
-        #expect(fileSystem.trashedItems.isEmpty)
-        #expect(result.message == ImageConversionError.metadataPreservationFailed.localizedDescription)
+        #expect(result.status == .converted)
+        #expect(fileSystem.trashedItems == [source])
+        #expect(result.destinationURL?.lastPathComponent == "tagged.jpg")
+        #expect(result.message.contains("Some Finder metadata could not be preserved."))
     }
 
     @Test
-    func metadataReadFailureKeepsConversionFailedAndOriginalUntouched() {
+    func metadataReadFailureKeepsConversionSuccessfulAndOriginalIsTrashed() {
         let source = URL(fileURLWithPath: "/tmp/tagged.png")
         let fileSystem = MockFileSystem()
         let finderMetadataService = MockFinderMetadataService(
@@ -190,8 +235,10 @@ struct ImageConversionServiceTests {
 
         let result = service.convertSingle(url: source, format: .jpg, quality: 0.8)
 
-        #expect(result.status == .failed)
-        #expect(fileSystem.trashedItems.isEmpty)
+        #expect(result.status == .converted)
+        #expect(fileSystem.trashedItems == [source])
+        #expect(result.destinationURL?.lastPathComponent == "tagged.jpg")
+        #expect(result.message.contains("Some Finder metadata could not be preserved."))
     }
 
     @Test
@@ -262,6 +309,7 @@ private final class MockFileSystem: FileSystemServing, @unchecked Sendable {
     var materializedItems: [URL] = []
     var removedItems: [URL] = []
     var replacedItems: [URL] = []
+    var lastReplacementWriteURL: URL?
     var trashedItems: [URL] = []
     var fileSizes: [URL: Int64]
 
@@ -294,6 +342,7 @@ private final class MockFileSystem: FileSystemServing, @unchecked Sendable {
 
     func replaceItem(at originalURL: URL, with newURL: URL) throws {
         replacedItems.append(originalURL)
+        lastReplacementWriteURL = newURL
         existingPaths.insert(originalURL.path)
         existingPaths.remove(newURL.path)
 

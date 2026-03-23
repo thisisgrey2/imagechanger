@@ -55,6 +55,7 @@ struct ConversionQueueControllerTests {
         await waitUntil { controller.state.processedImages == 1 }
         await controller.enqueue(droppedURLs: [testURL("third.png")], format: .png, quality: 0.4)
 
+        await waitUntil { controller.state.totalImages == 3 }
         #expect(controller.state.totalImages == 3)
         #expect(controller.state.processedImages == 1)
 
@@ -150,6 +151,33 @@ struct ConversionQueueControllerTests {
     }
 
     @Test
+    func firstChunkCanProcessBeforeDiscoveryFinishes() async {
+        let discoveryGate = ResultGate()
+        let service = StreamingDiscoveryMockConversionService(
+            firstChunk: [testURL("first.png")],
+            secondChunk: [testURL("second.png")],
+            discoveryGate: discoveryGate
+        )
+        let controller = ConversionQueueController(conversionService: service)
+
+        let task = Task {
+            await controller.enqueue(droppedURLs: [testURL("folder")], format: .heic, quality: 0.85)
+        }
+
+        await waitUntil { controller.state.processedImages == 1 }
+        #expect(controller.state.totalImages == 1)
+        #expect(controller.state.summary == ConversionSummary(converted: 1, skipped: 0, failed: 0))
+
+        await discoveryGate.releaseOne()
+        await waitUntil { controller.state.totalImages == 2 }
+        await task.value
+
+        #expect(controller.state.isProcessing == false)
+        #expect(controller.state.processedImages == 2)
+        #expect(controller.state.summary == ConversionSummary(converted: 2, skipped: 0, failed: 0))
+    }
+
+    @Test
     func videoDropsAreIgnoredBeforeTheyReachConversionService() async {
         let service = RecordingConversionService()
         let controller = ConversionQueueController(conversionService: service)
@@ -183,6 +211,58 @@ private final class RecordingConversionService: ImageConversionServing, @uncheck
         onEachResult: @escaping @Sendable (ConversionResult) async -> Void
     ) async -> ConversionSummary {
         ConversionSummary()
+    }
+}
+
+private final class StreamingDiscoveryMockConversionService: ImageConversionServing, @unchecked Sendable {
+    let firstChunk: [URL]
+    let secondChunk: [URL]
+    let discoveryGate: ResultGate
+
+    init(firstChunk: [URL], secondChunk: [URL], discoveryGate: ResultGate) {
+        self.firstChunk = firstChunk
+        self.secondChunk = secondChunk
+        self.discoveryGate = discoveryGate
+    }
+
+    func expandDroppedItems(_ urls: [URL]) -> [URL] {
+        firstChunk + secondChunk
+    }
+
+    func discoverDroppedItems(
+        _ urls: [URL],
+        onChunk: @escaping @Sendable ([URL]) async -> Void
+    ) async {
+        await onChunk(firstChunk)
+        await discoveryGate.wait()
+        await onChunk(secondChunk)
+    }
+
+    func fileSizes(for urls: [URL]) -> [String: Int64] {
+        [:]
+    }
+
+    func convert(
+        urls: [URL],
+        format: OutputFormat,
+        quality: Double,
+        onEachResult: @escaping @Sendable (ConversionResult) async -> Void
+    ) async -> ConversionSummary {
+        var summary = ConversionSummary()
+
+        for url in urls {
+            await onEachResult(.init(
+                sourceURL: url,
+                destinationURL: url.deletingPathExtension().appendingPathExtension(format.fileExtension),
+                status: .converted,
+                message: "ok",
+                originalSizeBytes: 10,
+                resultingSizeBytes: 8
+            ))
+            summary.converted += 1
+        }
+
+        return summary
     }
 }
 

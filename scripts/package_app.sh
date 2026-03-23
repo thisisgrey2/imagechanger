@@ -7,9 +7,53 @@ APP_NAME="ImageChanger"
 EXECUTABLE_NAME="ImageRenamerApp"
 BUILD_CONFIGURATION="${BUILD_CONFIGURATION:-release}"
 SKIP_BUILD="${SKIP_BUILD:-0}"
+BUNDLE_IDENTIFIER="${BUNDLE_IDENTIFIER:-com.grey.imagechanger}"
+BUNDLE_SHORT_VERSION="${BUNDLE_SHORT_VERSION:-1.0}"
+BUNDLE_VERSION="${BUNDLE_VERSION:-1}"
 DIST_DIR="$ROOT_DIR/dist"
+APP_BUNDLE_PATH="$DIST_DIR/$APP_NAME.app"
 ZIP_PATH="$DIST_DIR/$APP_NAME.zip"
 ICON_SOURCE_PNG="$ROOT_DIR/Assets/AppIcon.png"
+REQUIRED_TOOLS=(swift sips iconutil xattr codesign ditto mktemp)
+
+require_tool() {
+  if ! command -v "$1" >/dev/null 2>&1; then
+    echo "Missing required tool: $1" >&2
+    exit 1
+  fi
+}
+
+for tool in "${REQUIRED_TOOLS[@]}"; do
+  require_tool "$tool"
+done
+
+if [[ ! -x /usr/libexec/PlistBuddy ]]; then
+  echo "Missing required tool: /usr/libexec/PlistBuddy" >&2
+  exit 1
+fi
+
+if [[ ! -f "$ICON_SOURCE_PNG" ]]; then
+  echo "Missing app icon source PNG at $ICON_SOURCE_PNG" >&2
+  exit 1
+fi
+
+ICON_WIDTH="$(sips -g pixelWidth "$ICON_SOURCE_PNG" | awk '/pixelWidth:/ {print $2}')"
+ICON_HEIGHT="$(sips -g pixelHeight "$ICON_SOURCE_PNG" | awk '/pixelHeight:/ {print $2}')"
+
+if [[ -z "$ICON_WIDTH" || -z "$ICON_HEIGHT" ]]; then
+  echo "Could not determine icon dimensions for $ICON_SOURCE_PNG" >&2
+  exit 1
+fi
+
+if [[ "$ICON_WIDTH" != "$ICON_HEIGHT" ]]; then
+  echo "App icon must be square. Found ${ICON_WIDTH}x${ICON_HEIGHT}." >&2
+  exit 1
+fi
+
+if (( ICON_WIDTH < 1024 )); then
+  echo "App icon must be at least 1024x1024. Found ${ICON_WIDTH}x${ICON_HEIGHT}." >&2
+  exit 1
+fi
 
 if [[ "$SKIP_BUILD" != "1" ]]; then
   swift build -c "$BUILD_CONFIGURATION" --package-path "$ROOT_DIR"
@@ -29,7 +73,8 @@ ICON_ICNS="$RESOURCES_DIR/AppIcon.icns"
 trap 'rm -rf "$ICONSET_BASE_DIR" "$STAGING_DIR"' EXIT
 
 mkdir -p "$DIST_DIR"
-rm -f "$ZIP_PATH"
+rm -rf "$APP_BUNDLE_PATH"
+rm -f "$ZIP_PATH" "$DIST_DIR/.DS_Store"
 mkdir -p "$MACOS_DIR" "$RESOURCES_DIR"
 
 if [[ ! -x "$EXECUTABLE_PATH" ]]; then
@@ -38,12 +83,8 @@ if [[ ! -x "$EXECUTABLE_PATH" ]]; then
   exit 1
 fi
 
-if [[ ! -f "$ICON_SOURCE_PNG" ]]; then
-  echo "Missing app icon source PNG at $ICON_SOURCE_PNG" >&2
-  exit 1
-fi
-
 cp "$EXECUTABLE_PATH" "$MACOS_DIR/$EXECUTABLE_NAME"
+chmod 755 "$MACOS_DIR/$EXECUTABLE_NAME"
 mkdir -p "$ICONSET_DIR"
 
 for size in 16 32 128 256 512; do
@@ -92,7 +133,7 @@ cat > "$INFO_PLIST" <<'PLIST'
   <key>CFBundleIconFile</key>
   <string>AppIcon</string>
   <key>CFBundleIdentifier</key>
-  <string>com.grey.imagechanger</string>
+  <string>${BUNDLE_IDENTIFIER}</string>
   <key>CFBundleInfoDictionaryVersion</key>
   <string>6.0</string>
   <key>CFBundleName</key>
@@ -100,9 +141,9 @@ cat > "$INFO_PLIST" <<'PLIST'
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
-  <string>1.0</string>
+  <string>${BUNDLE_SHORT_VERSION}</string>
   <key>CFBundleVersion</key>
-  <string>1</string>
+  <string>${BUNDLE_VERSION}</string>
   <key>LSMinimumSystemVersion</key>
   <string>13.0</string>
   <key>NSHighResolutionCapable</key>
@@ -113,10 +154,10 @@ PLIST
 
 xattr -cr "$APP_DIR"
 codesign --force --deep --sign - "$APP_DIR"
-rm -rf "$DIST_DIR/$APP_NAME.app"
-ditto "$APP_DIR" "$DIST_DIR/$APP_NAME.app"
+codesign --verify --deep "$APP_DIR"
+ditto "$APP_DIR" "$APP_BUNDLE_PATH"
 ditto -c -k --sequesterRsrc --keepParent "$APP_DIR" "$ZIP_PATH"
 
 echo "Packaged app:"
-echo "  $DIST_DIR/$APP_NAME.app"
+echo "  $APP_BUNDLE_PATH"
 echo "  $ZIP_PATH"

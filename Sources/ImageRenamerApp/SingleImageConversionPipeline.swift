@@ -1,0 +1,182 @@
+import CryptoKit
+import Foundation
+
+struct SingleImageConversionPipeline: Sendable {
+    private let fileSystem: FileSystemServing
+    private let finderMetadataService: FinderMetadataServing
+    private let imageEncoder: ImageEncoding
+
+    init(
+        fileSystem: FileSystemServing,
+        finderMetadataService: FinderMetadataServing,
+        imageEncoder: ImageEncoding
+    ) {
+        self.fileSystem = fileSystem
+        self.finderMetadataService = finderMetadataService
+        self.imageEncoder = imageEncoder
+    }
+
+    func convertSingle(url: URL, format: OutputFormat, quality: Double) -> ConversionResult {
+        do {
+            try fileSystem.materializeItemIfNeeded(at: url)
+        } catch {
+            return ConversionResult(
+                sourceURL: url,
+                destinationURL: nil,
+                status: .failed,
+                message: "The file could not be downloaded from iCloud before conversion.",
+                originalSizeBytes: 0,
+                resultingSizeBytes: 0
+            )
+        }
+
+        let originalSize = fileSystem.fileSize(at: url)
+
+        guard InputFileClassifier.isSupportedImage(at: url) else {
+            return ConversionResult(
+                sourceURL: url,
+                destinationURL: nil,
+                status: .skipped,
+                message: "Unsupported file type.",
+                originalSizeBytes: originalSize,
+                resultingSizeBytes: originalSize
+            )
+        }
+
+        if format.matches(pathExtension: url.pathExtension) {
+            return ConversionResult(
+                sourceURL: url,
+                destinationURL: nil,
+                status: .skipped,
+                message: "Already in \(format.displayName) format.",
+                originalSizeBytes: originalSize,
+                resultingSizeBytes: originalSize
+            )
+        }
+
+        let writePlan = ConversionWritePlan(sourceURL: url, format: format, fileSystem: fileSystem)
+
+        do {
+            try imageEncoder.convertImage(at: url, to: writePlan.writeURL, format: format, quality: quality)
+            let metadataWasPreserved = copyFileMetadata(from: url, to: writePlan.writeURL)
+
+            if writePlan.destinationExists {
+                try fileSystem.replaceItem(at: writePlan.destinationURL, with: writePlan.writeURL)
+            }
+
+            let resolvedOriginalSize = fileSystem.fileSize(at: url)
+            let resultingSize = fileSystem.fileSize(at: writePlan.destinationURL)
+            try fileSystem.trashItem(at: url)
+
+            return ConversionResult(
+                sourceURL: url,
+                destinationURL: writePlan.destinationURL,
+                status: .converted,
+                message: conversionMessage(for: writePlan.destinationURL, metadataWasPreserved: metadataWasPreserved),
+                originalSizeBytes: resolvedOriginalSize > 0 ? resolvedOriginalSize : originalSize,
+                resultingSizeBytes: resultingSize
+            )
+        } catch {
+            try? fileSystem.removeItem(at: writePlan.writeURL)
+
+            return ConversionResult(
+                sourceURL: url,
+                destinationURL: nil,
+                status: .failed,
+                message: error.localizedDescription,
+                originalSizeBytes: originalSize,
+                resultingSizeBytes: originalSize
+            )
+        }
+    }
+
+    private func copyFileMetadata(from sourceURL: URL, to destinationURL: URL) -> Bool {
+        do {
+            let metadata = try finderMetadataService.metadata(for: sourceURL)
+            guard !metadata.isEmpty else {
+                return true
+            }
+
+            try finderMetadataService.applyMetadata(metadata, to: destinationURL)
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    private func conversionMessage(for destinationURL: URL, metadataWasPreserved: Bool) -> String {
+        if metadataWasPreserved {
+            return "Converted to \(destinationURL.lastPathComponent) and moved the original to Trash."
+        }
+
+        return "Converted to \(destinationURL.lastPathComponent) and moved the original to Trash. Some Finder metadata could not be preserved."
+    }
+}
+
+private struct ConversionWritePlan {
+    private static let maxPreferredFilenameBytes = 180
+
+    let destinationURL: URL
+    let writeURL: URL
+    let destinationExists: Bool
+
+    init(sourceURL: URL, format: OutputFormat, fileSystem: FileSystemServing) {
+        let destinationURL = Self.destinationURL(for: sourceURL, format: format)
+        let destinationExists = fileSystem.fileExists(atPath: destinationURL.path)
+
+        self.destinationURL = destinationURL
+        self.destinationExists = destinationExists
+        self.writeURL = destinationExists
+            ? Self.temporaryDestinationURL(for: destinationURL)
+            : destinationURL
+    }
+
+    private static func temporaryDestinationURL(for destinationURL: URL) -> URL {
+        let temporaryFileName = ".imgchanger-\(UUID().uuidString).\(destinationURL.pathExtension)"
+
+        return destinationURL
+            .deletingLastPathComponent()
+            .appendingPathComponent(temporaryFileName)
+    }
+
+    private static func destinationURL(for sourceURL: URL, format: OutputFormat) -> URL {
+        let preferredDestinationURL = sourceURL.deletingPathExtension().appendingPathExtension(format.fileExtension)
+
+        if preferredDestinationURL.lastPathComponent.lengthOfBytes(using: .utf8) <= maxPreferredFilenameBytes {
+            return preferredDestinationURL
+        }
+
+        let shortenedFilename = shortenedFilename(for: sourceURL.deletingPathExtension().lastPathComponent, extension: format.fileExtension)
+
+        return sourceURL
+            .deletingLastPathComponent()
+            .appendingPathComponent(shortenedFilename)
+    }
+
+    private static func shortenedFilename(for stem: String, extension fileExtension: String) -> String {
+        let suffix = "-\(stableHash(for: stem)).\(fileExtension)"
+        let maxStemBytes = max(16, maxPreferredFilenameBytes - suffix.lengthOfBytes(using: .utf8))
+        let truncatedStem = truncateUTF8(stem, toAtMost: maxStemBytes)
+        return "\(truncatedStem)\(suffix)"
+    }
+
+    private static func stableHash(for value: String) -> String {
+        let digest = Insecure.MD5.hash(data: Data(value.utf8))
+        return digest.prefix(4).map { String(format: "%02x", $0) }.joined()
+    }
+
+    private static func truncateUTF8(_ value: String, toAtMost maxBytes: Int) -> String {
+        var result = ""
+
+        for character in value {
+            let candidate = result + String(character)
+            if candidate.lengthOfBytes(using: .utf8) > maxBytes {
+                break
+            }
+
+            result = candidate
+        }
+
+        return result.isEmpty ? "image" : result
+    }
+}

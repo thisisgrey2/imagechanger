@@ -22,58 +22,55 @@ final class ConversionQueueController: ConversionQueueControlling {
 
     private let conversionService: ImageConversionServing
     private var currentConversionTask: Task<Void, Never>?
+    private var discoveryTasks: [UUID: Task<Void, Never>] = [:]
     private var pendingBatches: [PendingBatch] = []
+    private var nextBatchContinuation: CheckedContinuation<PendingBatch?, Never>?
 
     init(conversionService: ImageConversionServing = ImageConversionService()) {
         self.conversionService = conversionService
     }
 
     func enqueue(droppedURLs: [URL], format: OutputFormat, quality: Double) async {
-        let candidateURLs = droppedURLs.filter { InputFileClassifier.disposition(for: $0) != .ignoredVideo }
-        let images = conversionService.expandDroppedItems(candidateURLs)
+        let candidateURLs = InputFileClassifier.acceptedDropURLs(from: droppedURLs)
 
-        guard !images.isEmpty else {
-            if !state.isProcessing && pendingBatches.isEmpty {
+        guard !candidateURLs.isEmpty else {
+            if !state.isProcessing && pendingBatches.isEmpty && discoveryTasks.isEmpty {
                 state = QueueStateSnapshot()
             }
             return
         }
 
-        let batch = PendingBatch(urls: images, format: format, quality: quality)
-
-        if state.isProcessing {
-            pendingBatches.append(batch)
-            state.totalImages += images.count
-            return
-        }
-
-        state = QueueStateSnapshot(isProcessing: true, totalImages: images.count)
-        pendingBatches = [batch]
+        let shouldAwaitQueueCompletion = currentConversionTask == nil
+        startProcessingIfNeeded()
 
         let service = conversionService
         let progressSink = QueueProgressSink(controller: self)
-        let conversionTask = Task.detached(priority: .userInitiated) {
-            while !Task.isCancelled {
-                let nextBatch = await progressSink.nextBatch()
-                guard let nextBatch else { break }
-
-                _ = await service.convert(urls: nextBatch.urls, format: nextBatch.format, quality: nextBatch.quality) { result in
-                    await progressSink.send(result)
+        let discoveryID = UUID()
+        let discoveryTask = Task.detached(priority: .userInitiated) {
+            defer {
+                Task {
+                    await progressSink.finishDiscovery(id: discoveryID)
                 }
             }
+
+            await service.discoverDroppedItems(candidateURLs) { urls in
+                guard !Task.isCancelled else { return }
+                await progressSink.enqueueDiscovered(urls: urls, format: format, quality: quality)
+            }
         }
-        currentConversionTask = conversionTask
+        discoveryTasks[discoveryID] = discoveryTask
 
-        await conversionTask.value
-
-        currentConversionTask = nil
-        state.isProcessing = false
-        pendingBatches.removeAll()
+        if shouldAwaitQueueCompletion, let conversionTask = currentConversionTask {
+            await conversionTask.value
+        }
     }
 
     func cancel() {
         pendingBatches.removeAll()
+        discoveryTasks.values.forEach { $0.cancel() }
+        discoveryTasks.removeAll()
         currentConversionTask?.cancel()
+        resolveNextBatchIfPossible()
     }
 
     fileprivate func apply(result: ConversionResult) {
@@ -91,9 +88,83 @@ final class ConversionQueueController: ConversionQueueControlling {
         }
     }
 
-    fileprivate func dequeueNextBatch() -> PendingBatch? {
-        guard !pendingBatches.isEmpty else { return nil }
-        return pendingBatches.removeFirst()
+    fileprivate func enqueueDiscovered(urls: [URL], format: OutputFormat, quality: Double) {
+        guard !urls.isEmpty else {
+            return
+        }
+
+        pendingBatches.append(PendingBatch(urls: urls, format: format, quality: quality))
+        state.totalImages += urls.count
+        resolveNextBatchIfPossible()
+    }
+
+    fileprivate func discoveryDidFinish(id: UUID) {
+        discoveryTasks.removeValue(forKey: id)
+        resolveNextBatchIfPossible()
+    }
+
+    fileprivate func nextBatch() async -> PendingBatch? {
+        if !pendingBatches.isEmpty {
+            return pendingBatches.removeFirst()
+        }
+
+        if discoveryTasks.isEmpty {
+            return nil
+        }
+
+        return await withCheckedContinuation { continuation in
+            nextBatchContinuation = continuation
+        }
+    }
+
+    fileprivate func processingDidFinish() {
+        currentConversionTask = nil
+        pendingBatches.removeAll()
+        discoveryTasks.removeAll()
+        nextBatchContinuation = nil
+        state.isProcessing = false
+    }
+
+    private func startProcessingIfNeeded() {
+        guard currentConversionTask == nil else {
+            return
+        }
+
+        state = QueueStateSnapshot(isProcessing: true)
+
+        let service = conversionService
+        let progressSink = QueueProgressSink(controller: self)
+        let conversionTask = Task.detached(priority: .userInitiated) {
+            while !Task.isCancelled {
+                let nextBatch = await progressSink.nextBatch()
+                guard let nextBatch else { break }
+
+                _ = await service.convert(urls: nextBatch.urls, format: nextBatch.format, quality: nextBatch.quality) { result in
+                    await progressSink.send(result)
+                }
+            }
+
+            await progressSink.finishProcessing()
+        }
+
+        currentConversionTask = conversionTask
+    }
+
+    private func resolveNextBatchIfPossible() {
+        guard let continuation = nextBatchContinuation else {
+            return
+        }
+
+        if !pendingBatches.isEmpty {
+            nextBatchContinuation = nil
+            continuation.resume(returning: pendingBatches.removeFirst())
+            return
+        }
+
+        if discoveryTasks.isEmpty {
+            nextBatchContinuation = nil
+            continuation.resume(returning: nil)
+        }
     }
 }
 
@@ -114,7 +185,19 @@ private final class QueueProgressSink: @unchecked Sendable {
         await controller?.apply(result: result)
     }
 
+    func enqueueDiscovered(urls: [URL], format: OutputFormat, quality: Double) async {
+        await controller?.enqueueDiscovered(urls: urls, format: format, quality: quality)
+    }
+
+    func finishDiscovery(id: UUID) async {
+        await controller?.discoveryDidFinish(id: id)
+    }
+
     func nextBatch() async -> PendingBatch? {
-        await controller?.dequeueNextBatch()
+        await controller?.nextBatch()
+    }
+
+    func finishProcessing() async {
+        await controller?.processingDidFinish()
     }
 }
