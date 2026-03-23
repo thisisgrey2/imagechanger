@@ -8,26 +8,28 @@ EXECUTABLE_NAME="ImageRenamerApp"
 BUILD_CONFIGURATION="${BUILD_CONFIGURATION:-release}"
 SKIP_BUILD="${SKIP_BUILD:-0}"
 DIST_DIR="$ROOT_DIR/dist"
-APP_DIR="$DIST_DIR/$APP_NAME.app"
-CONTENTS_DIR="$APP_DIR/Contents"
-MACOS_DIR="$CONTENTS_DIR/MacOS"
-RESOURCES_DIR="$CONTENTS_DIR/Resources"
-INFO_PLIST="$CONTENTS_DIR/Info.plist"
 ZIP_PATH="$DIST_DIR/$APP_NAME.zip"
-EXECUTABLE_PATH="$ROOT_DIR/.build/arm64-apple-macosx/$BUILD_CONFIGURATION/$EXECUTABLE_NAME"
 ICON_SOURCE_PNG="$ROOT_DIR/Assets/AppIcon.png"
-ICONSET_DIR="$DIST_DIR/AppIcon.iconset"
-ICON_ICNS="$RESOURCES_DIR/AppIcon.icns"
 
 if [[ "$SKIP_BUILD" != "1" ]]; then
   swift build -c "$BUILD_CONFIGURATION" --package-path "$ROOT_DIR"
 fi
 
-mkdir -p "$MACOS_DIR"
-rm -rf "$APP_DIR"
-rm -rf "$ICONSET_DIR"
-rm -f "$DIST_DIR/ImageRenamerApp.zip"
-rm -rf "$DIST_DIR/ImageRenamerApp.app"
+BIN_DIR="$(swift build -c "$BUILD_CONFIGURATION" --package-path "$ROOT_DIR" --show-bin-path)"
+EXECUTABLE_PATH="$BIN_DIR/$EXECUTABLE_NAME"
+ICONSET_BASE_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ImageChanger.iconset.XXXXXX")"
+ICONSET_DIR="$ICONSET_BASE_DIR/AppIcon.iconset"
+STAGING_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ImageChanger.bundle.XXXXXX")"
+APP_DIR="$STAGING_DIR/$APP_NAME.app"
+CONTENTS_DIR="$APP_DIR/Contents"
+MACOS_DIR="$CONTENTS_DIR/MacOS"
+RESOURCES_DIR="$CONTENTS_DIR/Resources"
+INFO_PLIST="$CONTENTS_DIR/Info.plist"
+ICON_ICNS="$RESOURCES_DIR/AppIcon.icns"
+trap 'rm -rf "$ICONSET_BASE_DIR" "$STAGING_DIR"' EXIT
+
+mkdir -p "$DIST_DIR"
+rm -f "$ZIP_PATH"
 mkdir -p "$MACOS_DIR" "$RESOURCES_DIR"
 
 if [[ ! -x "$EXECUTABLE_PATH" ]]; then
@@ -111,10 +113,10 @@ PLIST
 
 xattr -cr "$APP_DIR"
 codesign --force --deep --sign - "$APP_DIR"
-rm -f "$ZIP_PATH"
+rm -rf "$DIST_DIR/$APP_NAME.app"
+ditto "$APP_DIR" "$DIST_DIR/$APP_NAME.app"
 ditto -c -k --sequesterRsrc --keepParent "$APP_DIR" "$ZIP_PATH"
-rm -rf "$ICONSET_DIR"
 
 echo "Packaged app:"
-echo "  $APP_DIR"
+echo "  $DIST_DIR/$APP_NAME.app"
 echo "  $ZIP_PATH"

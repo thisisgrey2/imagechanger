@@ -99,16 +99,16 @@ struct ContentView: View {
     }
 
     private var savedSpaceLine: Text {
-        guard viewModel.hasSavedSpaceData else {
+        guard let savedSpaceSummary = viewModel.savedSpaceSummary else {
             return Text("0").font(.callout)
         }
 
         return Text("Original size ").font(.callout) +
-            Text(viewModel.formattedOriginalSizeValue).font(.callout).monospacedDigit() +
+            Text(savedSpaceSummary.originalMegabytesText).font(.callout).monospacedDigit() +
             Text(" MB, Converted size ").font(.callout) +
-            Text(viewModel.formattedConvertedSizeValue).font(.callout).monospacedDigit() +
+            Text(savedSpaceSummary.convertedMegabytesText).font(.callout).monospacedDigit() +
             Text(" MB. Total savings ").font(.callout) +
-            Text(viewModel.formattedSavingsPercentageValue).font(.callout).monospacedDigit() +
+            Text(savedSpaceSummary.savingsPercentText).font(.callout).monospacedDigit() +
             Text("%").font(.callout)
     }
 

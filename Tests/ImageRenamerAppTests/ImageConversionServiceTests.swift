@@ -29,12 +29,14 @@ struct ImageConversionServiceTests {
         let nestedImage = nested.appendingPathComponent("inner.png")
         let avifImage = nested.appendingPathComponent("cover.avif")
         let psdImage = nested.appendingPathComponent("layout.psd")
+        let video = nested.appendingPathComponent("movie.mp4")
         let ignored = nested.appendingPathComponent("notes.txt")
 
         FileManager.default.createFile(atPath: topImage.path, contents: Data())
         FileManager.default.createFile(atPath: nestedImage.path, contents: Data())
         FileManager.default.createFile(atPath: avifImage.path, contents: Data())
         FileManager.default.createFile(atPath: psdImage.path, contents: Data())
+        FileManager.default.createFile(atPath: video.path, contents: Data())
         FileManager.default.createFile(atPath: ignored.path, contents: Data())
 
         let service = ImageConversionService()

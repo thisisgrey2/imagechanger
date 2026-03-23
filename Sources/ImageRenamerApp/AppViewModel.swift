@@ -9,17 +9,18 @@ final class AppViewModel: ObservableObject {
     @Published var isProcessing = false
     @Published var totalImages = 0
     @Published var processedImages = 0
-    @Published var statusText = "Drop images or folders to convert them in place."
     @Published var originalBatchSizeBytes: Int64 = 0
     @Published var currentBatchSizeBytes: Int64 = 0
     @Published var summary = ConversionSummary()
 
-    private let conversionService: ImageConversionServing
-    private var currentConversionTask: Task<Void, Never>?
-    private var pendingBatches: [PendingBatch] = []
+    private let queueController: ConversionQueueControlling
 
-    init(conversionService: ImageConversionServing = ImageConversionService()) {
-        self.conversionService = conversionService
+    init(queueController: ConversionQueueControlling = ConversionQueueController()) {
+        self.queueController = queueController
+        apply(queueState: queueController.state)
+        queueController.onStateChange = { [weak self] state in
+            self?.apply(queueState: state)
+        }
     }
 
     var dropTypes: [UTType] {
@@ -31,28 +32,16 @@ final class AppViewModel: ObservableObject {
         return Double(processedImages) / Double(totalImages)
     }
 
-    var savedSpaceText: String {
+    var savedSpaceSummary: SavedSpaceSummary? {
         guard originalBatchSizeBytes > 0 else {
-            return "0"
+            return nil
         }
 
-        return "Original size \(formattedOriginalSizeValue) MB, Converted size \(formattedConvertedSizeValue) MB. Total savings \(formattedSavingsPercentageValue)%"
-    }
-
-    var hasSavedSpaceData: Bool {
-        originalBatchSizeBytes > 0
-    }
-
-    var formattedOriginalSizeValue: String {
-        formatMegabyteValue(originalBatchSizeBytes)
-    }
-
-    var formattedConvertedSizeValue: String {
-        formatMegabyteValue(currentBatchSizeBytes)
-    }
-
-    var formattedSavingsPercentageValue: String {
-        String(Int((savingsRatio * 100).rounded()))
+        return SavedSpaceSummary(
+            originalMegabytesText: formatMegabyteValue(originalBatchSizeBytes),
+            convertedMegabytesText: formatMegabyteValue(currentBatchSizeBytes),
+            savingsPercentText: String(Int((savingsRatio * 100).rounded()))
+        )
     }
 
     var shouldHighlightFailedSummary: Bool {
@@ -110,106 +99,11 @@ final class AppViewModel: ObservableObject {
     }
 
     func startConversion(for droppedURLs: [URL]) async {
-        let candidateURLs = droppedURLs.filter { !Self.isIgnoredVideoFile(at: $0) }
-        let images = conversionService.expandDroppedItems(candidateURLs)
-
-        guard !images.isEmpty else {
-            if !isProcessing && pendingBatches.isEmpty {
-                statusText = "No supported images were found in the dropped items."
-                totalImages = 0
-                processedImages = 0
-                originalBatchSizeBytes = 0
-                currentBatchSizeBytes = 0
-                summary = ConversionSummary()
-            }
-            return
-        }
-
-        let batch = PendingBatch(urls: images, format: selectedFormat, quality: quality)
-
-        if isProcessing {
-            pendingBatches.append(batch)
-            totalImages += images.count
-            return
-        }
-
-        isProcessing = true
-        totalImages = images.count
-        processedImages = 0
-        originalBatchSizeBytes = 0
-        currentBatchSizeBytes = 0
-        statusText = "Processing images..."
-        summary = ConversionSummary()
-        pendingBatches = [batch]
-
-        let service = conversionService
-        let progressSink = ProgressSink(viewModel: self)
-        let conversionTask = Task.detached(priority: .userInitiated) {
-            while !Task.isCancelled {
-                let nextBatch = await progressSink.nextBatch()
-                guard let nextBatch else { break }
-
-                _ = await service.convert(urls: nextBatch.urls, format: nextBatch.format, quality: nextBatch.quality) { result in
-                    await progressSink.send(result)
-                }
-            }
-        }
-        currentConversionTask = conversionTask
-
-        await conversionTask.value
-        let wasCancelled = conversionTask.isCancelled
-
-        currentConversionTask = nil
-        isProcessing = false
-        pendingBatches.removeAll()
-
-        if wasCancelled {
-            statusText = "Cancelled after \(processedImages) of \(totalImages) image\(totalImages == 1 ? "" : "s")."
-        } else {
-            statusText = "Finished \(summary.totalProcessed) image\(summary.totalProcessed == 1 ? "" : "s")."
-        }
+        await queueController.enqueue(droppedURLs: droppedURLs, format: selectedFormat, quality: quality)
     }
 
     func cancelConversion() {
-        pendingBatches.removeAll()
-        currentConversionTask?.cancel()
-    }
-
-    nonisolated private static func isIgnoredVideoFile(at url: URL) -> Bool {
-        let resourceValues = try? url.resourceValues(forKeys: [.contentTypeKey, .isDirectoryKey])
-
-        if resourceValues?.isDirectory == true {
-            return false
-        }
-
-        if let contentType = resourceValues?.contentType {
-            return contentType.conforms(to: .movie) ||
-                contentType.conforms(to: .video) ||
-                contentType.conforms(to: .audiovisualContent)
-        }
-
-        guard let type = UTType(filenameExtension: url.pathExtension.lowercased()) else {
-            return false
-        }
-
-        return type.conforms(to: .movie) ||
-            type.conforms(to: .video) ||
-            type.conforms(to: .audiovisualContent)
-    }
-
-    fileprivate func apply(result: ConversionResult) {
-        processedImages += 1
-        originalBatchSizeBytes += result.originalSizeBytes
-        currentBatchSizeBytes += result.resultingSizeBytes
-
-        switch result.status {
-        case .converted:
-            summary.converted += 1
-        case .skipped:
-            summary.skipped += 1
-        case .failed:
-            summary.failed += 1
-        }
+        queueController.cancel()
     }
 
     private var savingsRatio: Double {
@@ -222,32 +116,14 @@ final class AppViewModel: ObservableObject {
         return String(format: "%.2f", locale: Locale(identifier: "en_US_POSIX"), megabytes)
     }
 
-    fileprivate func dequeueNextBatch() -> PendingBatch? {
-        guard !pendingBatches.isEmpty else { return nil }
-        return pendingBatches.removeFirst()
+    private func apply(queueState: QueueStateSnapshot) {
+        isProcessing = queueState.isProcessing
+        totalImages = queueState.totalImages
+        processedImages = queueState.processedImages
+        originalBatchSizeBytes = queueState.originalBatchSizeBytes
+        currentBatchSizeBytes = queueState.currentBatchSizeBytes
+        summary = queueState.summary
     }
-}
-
-private final class ProgressSink: @unchecked Sendable {
-    weak var viewModel: AppViewModel?
-
-    init(viewModel: AppViewModel) {
-        self.viewModel = viewModel
-    }
-
-    func send(_ result: ConversionResult) async {
-        await viewModel?.apply(result: result)
-    }
-
-    func nextBatch() async -> PendingBatch? {
-        await viewModel?.dequeueNextBatch()
-    }
-}
-
-private struct PendingBatch: Sendable {
-    let urls: [URL]
-    let format: OutputFormat
-    let quality: Double
 }
 
 private final class URLAccumulator: @unchecked Sendable {

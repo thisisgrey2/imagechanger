@@ -7,7 +7,6 @@ import UniformTypeIdentifiers
 protocol ImageConversionServing: Sendable {
     func expandDroppedItems(_ urls: [URL]) -> [URL]
     func fileSizes(for urls: [URL]) -> [String: Int64]
-    func totalFileSize(of urls: [URL]) -> Int64
     func convert(
         urls: [URL],
         format: OutputFormat,
@@ -283,10 +282,6 @@ enum ImageConversionError: LocalizedError {
 }
 
 struct ImageConversionService: ImageConversionServing, Sendable {
-    static let supportedExtensions: Set<String> = [
-        "avif", "bmp", "gif", "heic", "heif", "jpeg", "jpg", "png", "psd", "tif", "tiff", "webp",
-    ]
-
     private let fileSystem: FileSystemServing
     private let finderMetadataService: FinderMetadataServing
     private let imageEncoder: ImageEncoding
@@ -306,7 +301,8 @@ struct ImageConversionService: ImageConversionServing, Sendable {
         var seen = Set<String>()
 
         for url in urls {
-            if let values = try? url.resourceValues(forKeys: [.isDirectoryKey]), values.isDirectory == true {
+            switch InputFileClassifier.disposition(for: url) {
+            case .directory:
                 guard let enumerator = fileSystem.enumerator(at: url, includingPropertiesForKeys: [.isRegularFileKey, .isDirectoryKey]) else {
                     continue
                 }
@@ -320,16 +316,16 @@ struct ImageConversionService: ImageConversionServing, Sendable {
                         discovered.append(nestedURL)
                     }
                 }
-            } else if isSupportedImage(at: url), seen.insert(url.standardizedFileURL.path).inserted {
-                discovered.append(url)
+            case .supportedImage:
+                if seen.insert(url.standardizedFileURL.path).inserted {
+                    discovered.append(url)
+                }
+            case .ignoredVideo, .unsupported:
+                continue
             }
         }
 
         return discovered.sorted { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
-    }
-
-    func totalFileSize(of urls: [URL]) -> Int64 {
-        fileSizes(for: urls).values.reduce(0, +)
     }
 
     func fileSizes(for urls: [URL]) -> [String: Int64] {
@@ -454,8 +450,7 @@ struct ImageConversionService: ImageConversionServing, Sendable {
     }
 
     func isSupportedImage(at url: URL) -> Bool {
-        let pathExtension = url.pathExtension.lowercased()
-        return Self.supportedExtensions.contains(pathExtension)
+        InputFileClassifier.disposition(for: url) == .supportedImage
     }
 
     private func copyFileMetadata(from sourceURL: URL, to destinationURL: URL) throws {

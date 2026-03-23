@@ -1,6 +1,48 @@
 import Foundation
 import UniformTypeIdentifiers
 
+enum DroppedItemDisposition: Sendable {
+    case directory
+    case supportedImage
+    case ignoredVideo
+    case unsupported
+}
+
+enum InputFileClassifier {
+    static let supportedImageExtensions: Set<String> = [
+        "avif", "bmp", "gif", "heic", "heif", "jpeg", "jpg", "png", "psd", "tif", "tiff", "webp",
+    ]
+
+    static func disposition(for url: URL) -> DroppedItemDisposition {
+        let resourceValues = try? url.resourceValues(forKeys: [.contentTypeKey, .isDirectoryKey])
+        let pathExtension = url.pathExtension.lowercased()
+
+        if resourceValues?.isDirectory == true {
+            return .directory
+        }
+
+        if let contentType = resourceValues?.contentType, isVideoType(contentType) {
+            return .ignoredVideo
+        }
+
+        if let fallbackType = UTType(filenameExtension: pathExtension), isVideoType(fallbackType) {
+            return .ignoredVideo
+        }
+
+        guard supportedImageExtensions.contains(pathExtension) else {
+            return .unsupported
+        }
+
+        return .supportedImage
+    }
+
+    private static func isVideoType(_ contentType: UTType) -> Bool {
+        contentType.conforms(to: .movie) ||
+            contentType.conforms(to: .video) ||
+            contentType.conforms(to: .audiovisualContent)
+    }
+}
+
 enum OutputFormat: String, CaseIterable, Identifiable, Sendable {
     case heic
     case png
@@ -68,7 +110,7 @@ struct ConversionResult: Identifiable, Sendable {
     let resultingSizeBytes: Int64
 }
 
-struct ConversionSummary: Sendable {
+struct ConversionSummary: Equatable, Sendable {
     var converted = 0
     var skipped = 0
     var failed = 0
@@ -76,4 +118,19 @@ struct ConversionSummary: Sendable {
     var totalProcessed: Int {
         converted + skipped + failed
     }
+}
+
+struct SavedSpaceSummary: Equatable, Sendable {
+    let originalMegabytesText: String
+    let convertedMegabytesText: String
+    let savingsPercentText: String
+}
+
+struct QueueStateSnapshot: Equatable, Sendable {
+    var isProcessing = false
+    var totalImages = 0
+    var processedImages = 0
+    var originalBatchSizeBytes: Int64 = 0
+    var currentBatchSizeBytes: Int64 = 0
+    var summary = ConversionSummary()
 }
