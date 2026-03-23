@@ -21,6 +21,8 @@ protocol FileSystemServing: Sendable {
     func materializeItemIfNeeded(at url: URL) throws
     func fileSize(at url: URL) -> Int64
     func enumerator(at url: URL, includingPropertiesForKeys keys: [URLResourceKey]?) -> FileManager.DirectoryEnumerator?
+    func removeItem(at url: URL) throws
+    func replaceItem(at originalURL: URL, with newURL: URL) throws
     func trashItem(at url: URL) throws
 }
 
@@ -117,6 +119,14 @@ struct DefaultFileSystemService: FileSystemServing {
             includingPropertiesForKeys: keys,
             options: [.skipsHiddenFiles]
         )
+    }
+
+    func removeItem(at url: URL) throws {
+        try FileManager.default.removeItem(at: url)
+    }
+
+    func replaceItem(at originalURL: URL, with newURL: URL) throws {
+        _ = try FileManager.default.replaceItemAt(originalURL, withItemAt: newURL, backupItemName: nil, options: [])
     }
 
     func trashItem(at url: URL) throws {
@@ -274,7 +284,7 @@ enum ImageConversionError: LocalizedError {
 
 struct ImageConversionService: ImageConversionServing, Sendable {
     static let supportedExtensions: Set<String> = [
-        "bmp", "gif", "heic", "heif", "jpeg", "jpg", "png", "tif", "tiff", "webp",
+        "avif", "bmp", "gif", "heic", "heif", "jpeg", "jpg", "png", "psd", "tif", "tiff", "webp",
     ]
 
     private let fileSystem: FileSystemServing
@@ -396,20 +406,17 @@ struct ImageConversionService: ImageConversionServing, Sendable {
         }
 
         let destinationURL = destinationURL(for: url, format: format)
-        if fileSystem.fileExists(atPath: destinationURL.path) {
-            return ConversionResult(
-                sourceURL: url,
-                destinationURL: destinationURL,
-                status: .skipped,
-                message: "Skipped because \(destinationURL.lastPathComponent) already exists.",
-                originalSizeBytes: originalSize,
-                resultingSizeBytes: originalSize
-            )
-        }
+        let destinationExists = fileSystem.fileExists(atPath: destinationURL.path)
+        let writeURL = destinationExists ? temporaryDestinationURL(for: destinationURL) : destinationURL
 
         do {
-            try imageEncoder.convertImage(at: url, to: destinationURL, format: format, quality: quality)
-            try copyFileMetadata(from: url, to: destinationURL)
+            try imageEncoder.convertImage(at: url, to: writeURL, format: format, quality: quality)
+            try copyFileMetadata(from: url, to: writeURL)
+
+            if destinationExists {
+                try fileSystem.replaceItem(at: destinationURL, with: writeURL)
+            }
+
             let resolvedOriginalSize = fileSystem.fileSize(at: url)
             let resultingSize = fileSystem.fileSize(at: destinationURL)
             try fileSystem.trashItem(at: url)
@@ -423,7 +430,7 @@ struct ImageConversionService: ImageConversionServing, Sendable {
                 resultingSizeBytes: resultingSize
             )
         } catch {
-            try? FileManager.default.removeItem(at: destinationURL)
+            try? fileSystem.removeItem(at: writeURL)
 
             return ConversionResult(
                 sourceURL: url,
@@ -438,6 +445,12 @@ struct ImageConversionService: ImageConversionServing, Sendable {
 
     func destinationURL(for sourceURL: URL, format: OutputFormat) -> URL {
         sourceURL.deletingPathExtension().appendingPathExtension(format.fileExtension)
+    }
+
+    func temporaryDestinationURL(for destinationURL: URL) -> URL {
+        destinationURL
+            .deletingLastPathComponent()
+            .appendingPathComponent(".\(destinationURL.lastPathComponent).\(UUID().uuidString).tmp")
     }
 
     func isSupportedImage(at url: URL) -> Bool {

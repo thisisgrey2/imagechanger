@@ -15,7 +15,8 @@ final class AppViewModel: ObservableObject {
     @Published var summary = ConversionSummary()
 
     private let conversionService: ImageConversionServing
-    private var currentConversionTask: Task<ConversionSummary, Never>?
+    private var currentConversionTask: Task<Void, Never>?
+    private var pendingBatches: [PendingBatch] = []
 
     init(conversionService: ImageConversionServing = ImageConversionService()) {
         self.conversionService = conversionService
@@ -52,6 +53,10 @@ final class AppViewModel: ObservableObject {
 
     var formattedSavingsPercentageValue: String {
         String(Int((savingsRatio * 100).rounded()))
+    }
+
+    var shouldHighlightFailedSummary: Bool {
+        summary.failed > 0
     }
 
     func handleDrop(providers: [NSItemProvider]) -> Bool {
@@ -105,17 +110,26 @@ final class AppViewModel: ObservableObject {
     }
 
     func startConversion(for droppedURLs: [URL]) async {
-        currentConversionTask?.cancel()
-
-        let images = conversionService.expandDroppedItems(droppedURLs)
+        let candidateURLs = droppedURLs.filter { !Self.isIgnoredVideoFile(at: $0) }
+        let images = conversionService.expandDroppedItems(candidateURLs)
 
         guard !images.isEmpty else {
-            statusText = "No supported images were found in the dropped items."
-            totalImages = 0
-            processedImages = 0
-            originalBatchSizeBytes = 0
-            currentBatchSizeBytes = 0
-            summary = ConversionSummary()
+            if !isProcessing && pendingBatches.isEmpty {
+                statusText = "No supported images were found in the dropped items."
+                totalImages = 0
+                processedImages = 0
+                originalBatchSizeBytes = 0
+                currentBatchSizeBytes = 0
+                summary = ConversionSummary()
+            }
+            return
+        }
+
+        let batch = PendingBatch(urls: images, format: selectedFormat, quality: quality)
+
+        if isProcessing {
+            pendingBatches.append(batch)
+            totalImages += images.count
             return
         }
 
@@ -126,37 +140,61 @@ final class AppViewModel: ObservableObject {
         currentBatchSizeBytes = 0
         statusText = "Processing images..."
         summary = ConversionSummary()
+        pendingBatches = [batch]
 
-        let currentFormat = selectedFormat
-        let currentQuality = quality
         let service = conversionService
-        let total = images.count
         let progressSink = ProgressSink(viewModel: self)
-
         let conversionTask = Task.detached(priority: .userInitiated) {
-            await service.convert(urls: images, format: currentFormat, quality: currentQuality) { result in
-                await progressSink.send(result)
+            while !Task.isCancelled {
+                let nextBatch = await progressSink.nextBatch()
+                guard let nextBatch else { break }
+
+                _ = await service.convert(urls: nextBatch.urls, format: nextBatch.format, quality: nextBatch.quality) { result in
+                    await progressSink.send(result)
+                }
             }
         }
         currentConversionTask = conversionTask
 
-        let finalSummary = await conversionTask.value
+        await conversionTask.value
         let wasCancelled = conversionTask.isCancelled
 
-        self.summary = finalSummary
         currentConversionTask = nil
         isProcessing = false
+        pendingBatches.removeAll()
 
         if wasCancelled {
             statusText = "Cancelled after \(processedImages) of \(totalImages) image\(totalImages == 1 ? "" : "s")."
         } else {
-            processedImages = total
-            statusText = "Finished \(finalSummary.totalProcessed) image\(finalSummary.totalProcessed == 1 ? "" : "s")."
+            statusText = "Finished \(summary.totalProcessed) image\(summary.totalProcessed == 1 ? "" : "s")."
         }
     }
 
     func cancelConversion() {
+        pendingBatches.removeAll()
         currentConversionTask?.cancel()
+    }
+
+    nonisolated private static func isIgnoredVideoFile(at url: URL) -> Bool {
+        let resourceValues = try? url.resourceValues(forKeys: [.contentTypeKey, .isDirectoryKey])
+
+        if resourceValues?.isDirectory == true {
+            return false
+        }
+
+        if let contentType = resourceValues?.contentType {
+            return contentType.conforms(to: .movie) ||
+                contentType.conforms(to: .video) ||
+                contentType.conforms(to: .audiovisualContent)
+        }
+
+        guard let type = UTType(filenameExtension: url.pathExtension.lowercased()) else {
+            return false
+        }
+
+        return type.conforms(to: .movie) ||
+            type.conforms(to: .video) ||
+            type.conforms(to: .audiovisualContent)
     }
 
     fileprivate func apply(result: ConversionResult) {
@@ -176,12 +214,17 @@ final class AppViewModel: ObservableObject {
 
     private var savingsRatio: Double {
         guard originalBatchSizeBytes > 0 else { return 0 }
-        return max(0, Double(originalBatchSizeBytes - currentBatchSizeBytes) / Double(originalBatchSizeBytes))
+        return Double(originalBatchSizeBytes - currentBatchSizeBytes) / Double(originalBatchSizeBytes)
     }
 
     private func formatMegabyteValue(_ bytes: Int64) -> String {
         let megabytes = Double(bytes) / 1_000_000
         return String(format: "%.2f", locale: Locale(identifier: "en_US_POSIX"), megabytes)
+    }
+
+    fileprivate func dequeueNextBatch() -> PendingBatch? {
+        guard !pendingBatches.isEmpty else { return nil }
+        return pendingBatches.removeFirst()
     }
 }
 
@@ -195,6 +238,16 @@ private final class ProgressSink: @unchecked Sendable {
     func send(_ result: ConversionResult) async {
         await viewModel?.apply(result: result)
     }
+
+    func nextBatch() async -> PendingBatch? {
+        await viewModel?.dequeueNextBatch()
+    }
+}
+
+private struct PendingBatch: Sendable {
+    let urls: [URL]
+    let format: OutputFormat
+    let quality: Double
 }
 
 private final class URLAccumulator: @unchecked Sendable {

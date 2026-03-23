@@ -27,22 +27,28 @@ struct ImageConversionServiceTests {
 
         let topImage = root.appendingPathComponent("top.jpg")
         let nestedImage = nested.appendingPathComponent("inner.png")
+        let avifImage = nested.appendingPathComponent("cover.avif")
+        let psdImage = nested.appendingPathComponent("layout.psd")
         let ignored = nested.appendingPathComponent("notes.txt")
 
         FileManager.default.createFile(atPath: topImage.path, contents: Data())
         FileManager.default.createFile(atPath: nestedImage.path, contents: Data())
+        FileManager.default.createFile(atPath: avifImage.path, contents: Data())
+        FileManager.default.createFile(atPath: psdImage.path, contents: Data())
         FileManager.default.createFile(atPath: ignored.path, contents: Data())
 
         let service = ImageConversionService()
         let discovered = service.expandDroppedItems([root]).map(\.standardizedFileURL)
 
-        #expect(discovered.count == 2)
+        #expect(discovered.count == 4)
         #expect(discovered.contains(topImage.standardizedFileURL))
         #expect(discovered.contains(nestedImage.standardizedFileURL))
+        #expect(discovered.contains(avifImage.standardizedFileURL))
+        #expect(discovered.contains(psdImage.standardizedFileURL))
     }
 
     @Test
-    func conflictSkipsAndKeepsOriginalUntouched() throws {
+    func existingDestinationIsOverwrittenAndOriginalIsTrashed() throws {
         let source = URL(fileURLWithPath: "/tmp/example.png")
         let destination = URL(fileURLWithPath: "/tmp/example.jpg")
         let fileSystem = MockFileSystem(existingPaths: [destination.path])
@@ -56,10 +62,13 @@ struct ImageConversionServiceTests {
 
         let result = service.convertSingle(url: source, format: .jpg, quality: 0.8)
 
-        #expect(result.status == .skipped)
-        #expect(encoder.convertedInputs.isEmpty)
-        #expect(fileSystem.trashedItems.isEmpty)
-        #expect(finderMetadataService.appliedMetadata.isEmpty)
+        #expect(result.status == .converted)
+        #expect(encoder.convertedInputs.count == 1)
+        #expect(encoder.convertedInputs.first?.0 == source)
+        #expect(encoder.convertedInputs.first?.1 != destination)
+        #expect(encoder.convertedInputs.first?.1.pathExtension == "tmp")
+        #expect(fileSystem.replacedItems == [destination])
+        #expect(fileSystem.trashedItems == [source])
     }
 
     @Test
@@ -249,6 +258,8 @@ private func makeTemporaryDirectory() throws -> URL {
 private final class MockFileSystem: FileSystemServing, @unchecked Sendable {
     var existingPaths: Set<String>
     var materializedItems: [URL] = []
+    var removedItems: [URL] = []
+    var replacedItems: [URL] = []
     var trashedItems: [URL] = []
     var fileSizes: [URL: Int64]
 
@@ -271,6 +282,23 @@ private final class MockFileSystem: FileSystemServing, @unchecked Sendable {
 
     func enumerator(at url: URL, includingPropertiesForKeys keys: [URLResourceKey]?) -> FileManager.DirectoryEnumerator? {
         FileManager.default.enumerator(at: url, includingPropertiesForKeys: keys)
+    }
+
+    func removeItem(at url: URL) throws {
+        removedItems.append(url)
+        existingPaths.remove(url.path)
+        fileSizes[url] = nil
+    }
+
+    func replaceItem(at originalURL: URL, with newURL: URL) throws {
+        replacedItems.append(originalURL)
+        existingPaths.insert(originalURL.path)
+        existingPaths.remove(newURL.path)
+
+        if let size = fileSizes[newURL] {
+            fileSizes[originalURL] = size
+            fileSizes[newURL] = nil
+        }
     }
 
     func trashItem(at url: URL) throws {

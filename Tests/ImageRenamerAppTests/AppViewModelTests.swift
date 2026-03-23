@@ -45,6 +45,44 @@ struct AppViewModelTests {
     }
 
     @Test
+    func newDropsAppendToActiveQueue() async throws {
+        let gate = ResultGate()
+        let service = QueueingMockConversionService(
+            queuedResults: [
+                [testURL("first.png"), testURL("second.png")]: [
+                    .init(sourceURL: testURL("first.png"), destinationURL: testURL("first.heic"), status: .converted, message: "ok", originalSizeBytes: 10_000_000, resultingSizeBytes: 8_000_000),
+                    .init(sourceURL: testURL("second.png"), destinationURL: nil, status: .skipped, message: "skip", originalSizeBytes: 5_000_000, resultingSizeBytes: 5_000_000),
+                ],
+                [testURL("third.png")]: [
+                    .init(sourceURL: testURL("third.png"), destinationURL: testURL("third.heic"), status: .converted, message: "ok", originalSizeBytes: 4_000_000, resultingSizeBytes: 3_000_000),
+                ],
+            ],
+            gate: gate
+        )
+        let viewModel = AppViewModel(conversionService: service)
+
+        let task = Task {
+            await viewModel.startConversion(for: [testURL("first.png"), testURL("second.png")])
+        }
+
+        await waitUntil { viewModel.processedImages == 1 }
+        await viewModel.startConversion(for: [testURL("third.png")])
+
+        #expect(viewModel.totalImages == 3)
+        #expect(viewModel.processedImages == 1)
+
+        await gate.releaseOne()
+        await task.value
+
+        #expect(viewModel.summary.converted == 2)
+        #expect(viewModel.summary.skipped == 1)
+        #expect(viewModel.summary.failed == 0)
+        #expect(viewModel.processedImages == 3)
+        #expect(viewModel.totalImages == 3)
+        #expect(viewModel.statusText == "Finished 3 images.")
+    }
+
+    @Test
     func progressResetsBetweenBatches() async throws {
         let firstService = MockConversionService(results: [
             .init(sourceURL: testURL("first.png"), destinationURL: testURL("first.heic"), status: .converted, message: "ok", originalSizeBytes: 10_000_000, resultingSizeBytes: 8_000_000),
@@ -134,6 +172,21 @@ struct AppViewModelTests {
     }
 
     @Test
+    func videoDropsAreIgnoredBeforeTheyReachConversionService() async throws {
+        let service = RecordingConversionService()
+        let viewModel = AppViewModel(conversionService: service)
+        let videoURL = testURL("clip.mp4")
+
+        await viewModel.startConversion(for: [videoURL])
+
+        let expanded = service.expandedURLs
+        #expect(expanded.isEmpty)
+        #expect(viewModel.totalImages == 0)
+        #expect(viewModel.processedImages == 0)
+        #expect(viewModel.summary.totalProcessed == 0)
+    }
+
+    @Test
     func savedSpaceRecalculatesPerCompletedImage() async throws {
         let gate = ResultGate()
         let results: [ConversionResult] = [
@@ -169,6 +222,18 @@ struct AppViewModelTests {
         #expect(viewModel.currentBatchSizeBytes == 8_000_000)
         #expect(viewModel.savedSpaceText == "Original size 10.00 MB, Converted size 8.00 MB. Total savings 20%")
     }
+
+    @Test
+    func savedSpaceShowsNegativeValuesWhenConversionGrowsFiles() async throws {
+        let results: [ConversionResult] = [
+            .init(sourceURL: testURL("larger.png"), destinationURL: testURL("larger.jpg"), status: .converted, message: "ok", originalSizeBytes: 10_000_000, resultingSizeBytes: 12_000_000),
+        ]
+        let viewModel = AppViewModel(conversionService: MockConversionService(results: results))
+
+        await viewModel.startConversion(for: [testURL("larger.png")])
+
+        #expect(viewModel.savedSpaceText == "Original size 10.00 MB, Converted size 12.00 MB. Total savings -20%")
+    }
 }
 
 private func testURL(_ name: String) -> URL {
@@ -202,6 +267,103 @@ private actor ResultGate {
         guard !waiters.isEmpty else { return }
         let continuation = waiters.removeFirst()
         continuation.resume()
+    }
+}
+
+private final class RecordingConversionService: ImageConversionServing, @unchecked Sendable {
+    private let lock = NSLock()
+    private(set) var expandedURLs: [URL] = []
+
+    func expandDroppedItems(_ urls: [URL]) -> [URL] {
+        lock.lock()
+        expandedURLs = urls
+        lock.unlock()
+        return []
+    }
+
+    func totalFileSize(of urls: [URL]) -> Int64 {
+        0
+    }
+
+    func fileSizes(for urls: [URL]) -> [String: Int64] {
+        [:]
+    }
+
+    func convert(
+        urls: [URL],
+        format: OutputFormat,
+        quality: Double,
+        onEachResult: @escaping @Sendable (ConversionResult) async -> Void
+    ) async -> ConversionSummary {
+        ConversionSummary()
+    }
+}
+
+private final class QueueingMockConversionService: ImageConversionServing, @unchecked Sendable {
+    private let queuedResults: [BatchKey: [ConversionResult]]
+    private let gate: ResultGate?
+
+    init(queuedResults: [[URL]: [ConversionResult]], gate: ResultGate? = nil) {
+        self.queuedResults = Dictionary(uniqueKeysWithValues: queuedResults.map { (BatchKey(urls: $0.key), $0.value) })
+        self.gate = gate
+    }
+
+    func expandDroppedItems(_ urls: [URL]) -> [URL] {
+        urls
+    }
+
+    func totalFileSize(of urls: [URL]) -> Int64 {
+        fileSizes(for: urls).values.reduce(0, +)
+    }
+
+    func fileSizes(for urls: [URL]) -> [String: Int64] {
+        let key = BatchKey(urls: urls)
+        let results = queuedResults[key] ?? []
+        return results.reduce(into: [String: Int64]()) { sizes, result in
+            sizes[result.sourceURL.standardizedFileURL.path] = result.originalSizeBytes
+        }
+    }
+
+    func convert(
+        urls: [URL],
+        format: OutputFormat,
+        quality: Double,
+        onEachResult: @escaping @Sendable (ConversionResult) async -> Void
+    ) async -> ConversionSummary {
+        let key = BatchKey(urls: urls)
+        let results = queuedResults[key] ?? []
+        var summary = ConversionSummary()
+
+        for (index, result) in results.enumerated() {
+            if Task.isCancelled {
+                break
+            }
+
+            await onEachResult(result)
+
+            switch result.status {
+            case .converted:
+                summary.converted += 1
+            case .skipped:
+                summary.skipped += 1
+            case .failed:
+                summary.failed += 1
+            }
+
+            if index < results.count - 1 {
+                await gate?.wait()
+            }
+        }
+
+        return summary
+    }
+}
+
+private struct BatchKey: Hashable {
+    let paths: [String]
+
+    init(urls: [URL]) {
+        self.paths = urls.map { $0.standardizedFileURL.path }
     }
 }
 

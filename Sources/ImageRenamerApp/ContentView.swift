@@ -6,7 +6,7 @@ struct ContentView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
-            Text("ImageChanger")
+            Text("Image Changer")
                 .font(.system(size: 26, weight: .semibold))
 
             controlPanel
@@ -73,10 +73,29 @@ struct ContentView: View {
 
     private var summaryPanel: some View {
         HStack(spacing: 14) {
-            SummaryBadge(title: "Converted", count: viewModel.summary.converted, tint: .green)
-            SummaryBadge(title: "Skipped", count: viewModel.summary.skipped, tint: .orange)
-            SummaryBadge(title: "Failed", count: viewModel.summary.failed, tint: .red)
+            SummaryBadge(
+                title: "Converted",
+                count: viewModel.summary.converted,
+                backgroundColor: Color.green.opacity(0.12),
+                labelColor: Color.green.opacity(0.95),
+                valueColor: .green
+            )
+            SummaryBadge(
+                title: "Skipped",
+                count: viewModel.summary.skipped,
+                backgroundColor: neutralBadgeBackground,
+                labelColor: neutralBadgeForeground,
+                valueColor: neutralBadgeForeground
+            )
+            SummaryBadge(
+                title: "Failed",
+                count: viewModel.summary.failed,
+                backgroundColor: viewModel.shouldHighlightFailedSummary ? Color.red.opacity(0.08) : neutralBadgeBackground,
+                labelColor: viewModel.shouldHighlightFailedSummary ? Color.red.opacity(0.95) : neutralBadgeForeground,
+                valueColor: viewModel.shouldHighlightFailedSummary ? .red : neutralBadgeForeground
+            )
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var savedSpaceLine: Text {
@@ -85,42 +104,46 @@ struct ContentView: View {
         }
 
         return Text("Original size ").font(.callout) +
-            Text(viewModel.formattedOriginalSizeValue).font(.monoCallout) +
+            Text(viewModel.formattedOriginalSizeValue).font(.callout).monospacedDigit() +
             Text(" MB, Converted size ").font(.callout) +
-            Text(viewModel.formattedConvertedSizeValue).font(.monoCallout) +
+            Text(viewModel.formattedConvertedSizeValue).font(.callout).monospacedDigit() +
             Text(" MB. Total savings ").font(.callout) +
-            Text(viewModel.formattedSavingsPercentageValue).font(.monoCallout) +
+            Text(viewModel.formattedSavingsPercentageValue).font(.callout).monospacedDigit() +
             Text("%").font(.callout)
     }
-}
 
-private extension Font {
-    static var monoCallout: Font {
-        let size = NSFont.preferredFont(forTextStyle: .callout).pointSize
-        let monoFont = NSFont(name: "Menlo", size: size) ?? NSFont.monospacedSystemFont(ofSize: size, weight: .regular)
-        return Font(monoFont)
+    private var neutralBadgeBackground: Color {
+        Color.secondary.opacity(0.08)
+    }
+
+    private var neutralBadgeForeground: Color {
+        Color.secondary.opacity(0.9)
     }
 }
 
 private struct SummaryBadge: View {
     let title: String
     let count: Int
-    let tint: Color
+    let backgroundColor: Color
+    let labelColor: Color
+    let valueColor: Color
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        HStack(spacing: 12) {
             Text(title)
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(labelColor)
+
             Text("\(count)")
-                .font(.title3.weight(.semibold))
-                .foregroundStyle(tint)
+                .font(.system(size: 12, weight: .semibold))
+                .monospacedDigit()
+                .foregroundStyle(valueColor)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(14)
+        .padding(.horizontal, 18)
+        .padding(.vertical, 12)
         .background(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(tint.opacity(0.08))
+            Capsule(style: .continuous)
+                .fill(backgroundColor)
         )
     }
 }
