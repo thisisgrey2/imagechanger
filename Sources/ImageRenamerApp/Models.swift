@@ -79,9 +79,10 @@ struct ConversionSummary: Equatable, Sendable {
 }
 
 struct SavedSpaceSummary: Equatable, Sendable {
-    let originalMegabytesText: String
-    let convertedMegabytesText: String
+    let originalSizeText: String
+    let convertedSizeText: String
     let savingsPercentText: String
+    let savingsSizeText: String
 }
 
 struct QueueStateSnapshot: Equatable, Sendable {

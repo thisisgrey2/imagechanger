@@ -38,9 +38,10 @@ final class AppViewModel: ObservableObject {
         }
 
         return SavedSpaceSummary(
-            originalMegabytesText: formatMegabyteValue(originalBatchSizeBytes),
-            convertedMegabytesText: formatMegabyteValue(currentBatchSizeBytes),
-            savingsPercentText: String(Int((savingsRatio * 100).rounded()))
+            originalSizeText: formatDataSizeValue(originalBatchSizeBytes),
+            convertedSizeText: formatDataSizeValue(currentBatchSizeBytes),
+            savingsPercentText: String(Int((savingsRatio * 100).rounded())),
+            savingsSizeText: formatDataSizeValue(originalBatchSizeBytes - currentBatchSizeBytes)
         )
     }
 
@@ -111,9 +112,22 @@ final class AppViewModel: ObservableObject {
         return Double(originalBatchSizeBytes - currentBatchSizeBytes) / Double(originalBatchSizeBytes)
     }
 
-    private func formatMegabyteValue(_ bytes: Int64) -> String {
+    private func formatDataSizeValue(_ bytes: Int64) -> String {
+        let locale = Locale(identifier: "en_US_POSIX")
+        let absoluteBytes = abs(bytes)
+
+        if absoluteBytes >= 1_000_000_000 {
+            let gigabytes = Double(bytes) / 1_000_000_000
+            return String(format: "%.2f GB", locale: locale, gigabytes)
+        }
+
         let megabytes = Double(bytes) / 1_000_000
-        return String(format: "%.2f", locale: Locale(identifier: "en_US_POSIX"), megabytes)
+
+        if absoluteBytes >= 200_000_000 {
+            return String(format: "%.0f MB", locale: locale, megabytes)
+        }
+
+        return String(format: "%.2f MB", locale: locale, megabytes)
     }
 
     private func apply(queueState: QueueStateSnapshot) {

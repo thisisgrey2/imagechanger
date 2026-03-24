@@ -104,12 +104,15 @@ struct ContentView: View {
         }
 
         return Text("Original size ").font(.callout) +
-            Text(savedSpaceSummary.originalMegabytesText).font(.callout).monospacedDigit() +
-            Text(" MB, Converted size ").font(.callout) +
-            Text(savedSpaceSummary.convertedMegabytesText).font(.callout).monospacedDigit() +
-            Text(" MB. Total savings ").font(.callout) +
+            Text(savedSpaceSummary.originalSizeText).font(.callout).monospacedDigit() +
+            Text(", Converted size ").font(.callout) +
+            Text(savedSpaceSummary.convertedSizeText).font(.callout).monospacedDigit() +
+            Text(". Total savings ").font(.callout) +
             Text(savedSpaceSummary.savingsPercentText).font(.callout).monospacedDigit() +
-            Text("%").font(.callout)
+            Text("%").font(.callout) +
+            Text(" (").font(.callout) +
+            Text(savedSpaceSummary.savingsSizeText).font(.callout).monospacedDigit() +
+            Text(")").font(.callout)
     }
 
     private var neutralBadgeBackground: Color {
