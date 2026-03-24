@@ -73,46 +73,27 @@ struct ContentView: View {
 
     private var summaryPanel: some View {
         HStack(spacing: 14) {
-            SummaryBadge(
-                title: "Converted",
-                count: viewModel.summary.converted,
-                backgroundColor: Color.green.opacity(0.12),
-                labelColor: Color.green.opacity(0.95),
-                valueColor: .green
-            )
-            SummaryBadge(
-                title: "Skipped",
-                count: viewModel.summary.skipped,
-                backgroundColor: neutralBadgeBackground,
-                labelColor: neutralBadgeForeground,
-                valueColor: neutralBadgeForeground
-            )
-            SummaryBadge(
-                title: "Failed",
-                count: viewModel.summary.failed,
-                backgroundColor: viewModel.shouldHighlightFailedSummary ? Color.red.opacity(0.08) : neutralBadgeBackground,
-                labelColor: viewModel.shouldHighlightFailedSummary ? Color.red.opacity(0.95) : neutralBadgeForeground,
-                valueColor: viewModel.shouldHighlightFailedSummary ? .red : neutralBadgeForeground
-            )
+            SummaryBadge(title: "Converted", count: viewModel.summary.converted, style: convertedBadgeStyle)
+            SummaryBadge(title: "Skipped", count: viewModel.summary.skipped, style: neutralBadgeStyle)
+            SummaryBadge(title: "Failed", count: viewModel.summary.failed, style: failedBadgeStyle)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var savedSpaceLine: Text {
         guard let savedSpaceSummary = viewModel.savedSpaceSummary else {
-            return Text("0").font(.callout)
+            return bodyText("0")
         }
 
-        return Text("Original size ").font(.callout) +
-            Text(savedSpaceSummary.originalSizeText).font(.callout).monospacedDigit() +
-            Text(", Converted size ").font(.callout) +
-            Text(savedSpaceSummary.convertedSizeText).font(.callout).monospacedDigit() +
-            Text(". Total savings ").font(.callout) +
-            Text(savedSpaceSummary.savingsPercentText).font(.callout).monospacedDigit() +
-            Text("%").font(.callout) +
-            Text(" (").font(.callout) +
-            Text(savedSpaceSummary.savingsSizeText).font(.callout).monospacedDigit() +
-            Text(")").font(.callout)
+        return bodyText("Original size ") +
+            valueText(savedSpaceSummary.originalSizeText) +
+            bodyText(", Converted size ") +
+            valueText(savedSpaceSummary.convertedSizeText) +
+            bodyText(". Total savings ") +
+            valueText(savedSpaceSummary.savingsPercentText) +
+            bodyText("% (") +
+            valueText(savedSpaceSummary.savingsSizeText) +
+            bodyText(")")
     }
 
     private var neutralBadgeBackground: Color {
@@ -122,31 +103,71 @@ struct ContentView: View {
     private var neutralBadgeForeground: Color {
         Color.secondary.opacity(0.9)
     }
+
+    private var neutralBadgeStyle: SummaryBadgeStyle {
+        SummaryBadgeStyle(
+            backgroundColor: neutralBadgeBackground,
+            labelColor: neutralBadgeForeground,
+            valueColor: neutralBadgeForeground
+        )
+    }
+
+    private var convertedBadgeStyle: SummaryBadgeStyle {
+        SummaryBadgeStyle(
+            backgroundColor: Color.green.opacity(0.12),
+            labelColor: Color.green.opacity(0.95),
+            valueColor: .green
+        )
+    }
+
+    private var failedBadgeStyle: SummaryBadgeStyle {
+        guard viewModel.shouldHighlightFailedSummary else {
+            return neutralBadgeStyle
+        }
+
+        return SummaryBadgeStyle(
+            backgroundColor: Color.red.opacity(0.08),
+            labelColor: Color.red.opacity(0.95),
+            valueColor: .red
+        )
+    }
+
+    private func bodyText(_ value: String) -> Text {
+        Text(value).font(.callout)
+    }
+
+    private func valueText(_ value: String) -> Text {
+        Text(value).font(.callout).monospacedDigit()
+    }
 }
 
 private struct SummaryBadge: View {
     let title: String
     let count: Int
-    let backgroundColor: Color
-    let labelColor: Color
-    let valueColor: Color
+    let style: SummaryBadgeStyle
 
     var body: some View {
         HStack(spacing: 12) {
             Text(title)
                 .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(labelColor)
+                .foregroundStyle(style.labelColor)
 
             Text("\(count)")
                 .font(.system(size: 12, weight: .semibold))
                 .monospacedDigit()
-                .foregroundStyle(valueColor)
+                .foregroundStyle(style.valueColor)
         }
         .padding(.horizontal, 18)
         .padding(.vertical, 12)
         .background(
             Capsule(style: .continuous)
-                .fill(backgroundColor)
+                .fill(style.backgroundColor)
         )
     }
+}
+
+private struct SummaryBadgeStyle {
+    let backgroundColor: Color
+    let labelColor: Color
+    let valueColor: Color
 }

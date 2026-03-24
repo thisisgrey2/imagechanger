@@ -38,10 +38,10 @@ final class AppViewModel: ObservableObject {
         }
 
         return SavedSpaceSummary(
-            originalSizeText: formatDataSizeValue(originalBatchSizeBytes),
-            convertedSizeText: formatDataSizeValue(currentBatchSizeBytes),
+            originalSizeText: DataSizeFormatter.string(for: originalBatchSizeBytes),
+            convertedSizeText: DataSizeFormatter.string(for: currentBatchSizeBytes),
             savingsPercentText: String(Int((savingsRatio * 100).rounded())),
-            savingsSizeText: formatDataSizeValue(originalBatchSizeBytes - currentBatchSizeBytes)
+            savingsSizeText: DataSizeFormatter.string(for: originalBatchSizeBytes - currentBatchSizeBytes)
         )
     }
 
@@ -112,24 +112,6 @@ final class AppViewModel: ObservableObject {
         return Double(originalBatchSizeBytes - currentBatchSizeBytes) / Double(originalBatchSizeBytes)
     }
 
-    private func formatDataSizeValue(_ bytes: Int64) -> String {
-        let locale = Locale(identifier: "en_US_POSIX")
-        let absoluteBytes = abs(bytes)
-
-        if absoluteBytes >= 1_000_000_000 {
-            let gigabytes = Double(bytes) / 1_000_000_000
-            return String(format: "%.2f GB", locale: locale, gigabytes)
-        }
-
-        let megabytes = Double(bytes) / 1_000_000
-
-        if absoluteBytes >= 200_000_000 {
-            return String(format: "%.0f MB", locale: locale, megabytes)
-        }
-
-        return String(format: "%.2f MB", locale: locale, megabytes)
-    }
-
     private func apply(queueState: QueueStateSnapshot) {
         isProcessing = queueState.isProcessing
         totalImages = queueState.totalImages
@@ -137,6 +119,26 @@ final class AppViewModel: ObservableObject {
         originalBatchSizeBytes = queueState.originalBatchSizeBytes
         currentBatchSizeBytes = queueState.currentBatchSizeBytes
         summary = queueState.summary
+    }
+}
+
+private enum DataSizeFormatter {
+    private static let locale = Locale(identifier: "en_US_POSIX")
+    private static let bytesPerMegabyte = 1_000_000.0
+    private static let bytesPerGigabyte = 1_000_000_000.0
+    private static let wholeMegabyteThreshold: Int64 = 200_000_000
+    private static let gigabyteThreshold: Int64 = 1_000_000_000
+
+    static func string(for bytes: Int64) -> String {
+        let absoluteBytes = abs(bytes)
+
+        if absoluteBytes >= gigabyteThreshold {
+            return String(format: "%.2f GB", locale: locale, Double(bytes) / bytesPerGigabyte)
+        }
+
+        let megabytes = Double(bytes) / bytesPerMegabyte
+        let format = absoluteBytes >= wholeMegabyteThreshold ? "%.0f MB" : "%.2f MB"
+        return String(format: format, locale: locale, megabytes)
     }
 }
 

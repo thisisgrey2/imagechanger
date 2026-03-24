@@ -104,8 +104,8 @@ final class ConversionQueueController: ConversionQueueControlling {
     }
 
     fileprivate func nextBatch() async -> PendingBatch? {
-        if !pendingBatches.isEmpty {
-            return pendingBatches.removeFirst()
+        if let pendingBatch = dequeuePendingBatch() {
+            return pendingBatch
         }
 
         if discoveryTasks.isEmpty {
@@ -119,9 +119,7 @@ final class ConversionQueueController: ConversionQueueControlling {
 
     fileprivate func processingDidFinish() {
         currentConversionTask = nil
-        pendingBatches.removeAll()
-        discoveryTasks.removeAll()
-        nextBatchContinuation = nil
+        clearQueueState()
         state.isProcessing = false
     }
 
@@ -155,9 +153,9 @@ final class ConversionQueueController: ConversionQueueControlling {
             return
         }
 
-        if !pendingBatches.isEmpty {
+        if let pendingBatch = dequeuePendingBatch() {
             nextBatchContinuation = nil
-            continuation.resume(returning: pendingBatches.removeFirst())
+            continuation.resume(returning: pendingBatch)
             return
         }
 
@@ -165,6 +163,20 @@ final class ConversionQueueController: ConversionQueueControlling {
             nextBatchContinuation = nil
             continuation.resume(returning: nil)
         }
+    }
+
+    private func dequeuePendingBatch() -> PendingBatch? {
+        guard !pendingBatches.isEmpty else {
+            return nil
+        }
+
+        return pendingBatches.removeFirst()
+    }
+
+    private func clearQueueState() {
+        pendingBatches.removeAll()
+        discoveryTasks.removeAll()
+        nextBatchContinuation = nil
     }
 }
 

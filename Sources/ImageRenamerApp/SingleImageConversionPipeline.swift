@@ -20,37 +20,27 @@ struct SingleImageConversionPipeline: Sendable {
         do {
             try fileSystem.materializeItemIfNeeded(at: url)
         } catch {
-            return ConversionResult(
+            return failedResult(
                 sourceURL: url,
-                destinationURL: nil,
-                status: .failed,
-                message: "The file could not be downloaded from iCloud before conversion.",
-                originalSizeBytes: 0,
-                resultingSizeBytes: 0
+                message: "The file could not be downloaded from iCloud before conversion."
             )
         }
 
         let originalSize = fileSystem.fileSize(at: url)
 
         guard InputFileClassifier.isSupportedImage(at: url) else {
-            return ConversionResult(
+            return skippedResult(
                 sourceURL: url,
-                destinationURL: nil,
-                status: .skipped,
                 message: "Unsupported file type.",
-                originalSizeBytes: originalSize,
-                resultingSizeBytes: originalSize
+                size: originalSize
             )
         }
 
         if format.matches(pathExtension: url.pathExtension) {
-            return ConversionResult(
+            return skippedResult(
                 sourceURL: url,
-                destinationURL: nil,
-                status: .skipped,
                 message: "Already in \(format.displayName) format.",
-                originalSizeBytes: originalSize,
-                resultingSizeBytes: originalSize
+                size: originalSize
             )
         }
 
@@ -79,15 +69,34 @@ struct SingleImageConversionPipeline: Sendable {
         } catch {
             try? fileSystem.removeItem(at: writePlan.writeURL)
 
-            return ConversionResult(
+            return failedResult(
                 sourceURL: url,
-                destinationURL: nil,
-                status: .failed,
                 message: error.localizedDescription,
-                originalSizeBytes: originalSize,
-                resultingSizeBytes: originalSize
+                originalSize: originalSize
             )
         }
+    }
+
+    private func skippedResult(sourceURL: URL, message: String, size: Int64) -> ConversionResult {
+        ConversionResult(
+            sourceURL: sourceURL,
+            destinationURL: nil,
+            status: .skipped,
+            message: message,
+            originalSizeBytes: size,
+            resultingSizeBytes: size
+        )
+    }
+
+    private func failedResult(sourceURL: URL, message: String, originalSize: Int64 = 0) -> ConversionResult {
+        ConversionResult(
+            sourceURL: sourceURL,
+            destinationURL: nil,
+            status: .failed,
+            message: message,
+            originalSizeBytes: originalSize,
+            resultingSizeBytes: originalSize
+        )
     }
 
     private func copyFileMetadata(from sourceURL: URL, to destinationURL: URL) -> Bool {
@@ -132,7 +141,7 @@ private struct ConversionWritePlan {
     }
 
     private static func temporaryDestinationURL(for destinationURL: URL) -> URL {
-        let temporaryFileName = ".imgchanger-\(UUID().uuidString).\(destinationURL.pathExtension)"
+        let temporaryFileName = ConversionFilenamePlanner.temporaryFilename(forExtension: destinationURL.pathExtension)
 
         return destinationURL
             .deletingLastPathComponent()
@@ -146,14 +155,24 @@ private struct ConversionWritePlan {
             return preferredDestinationURL
         }
 
-        let shortenedFilename = shortenedFilename(for: sourceURL.deletingPathExtension().lastPathComponent, extension: format.fileExtension)
+        let shortenedFilename = ConversionFilenamePlanner.shortenedFilename(
+            for: sourceURL.deletingPathExtension().lastPathComponent,
+            fileExtension: format.fileExtension,
+            maxPreferredFilenameBytes: maxPreferredFilenameBytes
+        )
 
         return sourceURL
             .deletingLastPathComponent()
             .appendingPathComponent(shortenedFilename)
     }
+}
 
-    private static func shortenedFilename(for stem: String, extension fileExtension: String) -> String {
+private enum ConversionFilenamePlanner {
+    static func temporaryFilename(forExtension fileExtension: String) -> String {
+        ".imgchanger-\(UUID().uuidString).\(fileExtension)"
+    }
+
+    static func shortenedFilename(for stem: String, fileExtension: String, maxPreferredFilenameBytes: Int) -> String {
         let suffix = "-\(stableHash(for: stem)).\(fileExtension)"
         let maxStemBytes = max(16, maxPreferredFilenameBytes - suffix.lengthOfBytes(using: .utf8))
         let truncatedStem = truncateUTF8(stem, toAtMost: maxStemBytes)
