@@ -11,6 +11,8 @@ protocol ConversionQueueControlling: AnyObject {
 
 @MainActor
 final class ConversionQueueController: ConversionQueueControlling {
+    private static let defaultPublishThrottleNanoseconds: UInt64 = 75_000_000
+
     var onStateChange: ((QueueStateSnapshot) -> Void)?
 
     private(set) var state = QueueStateSnapshot() {
@@ -21,13 +23,21 @@ final class ConversionQueueController: ConversionQueueControlling {
     }
 
     private let conversionService: ImageConversionServing
+    private let publishThrottleNanoseconds: UInt64
+    private var internalState = QueueStateSnapshot()
     private var currentConversionTask: Task<Void, Never>?
     private var discoveryTasks: [UUID: Task<Void, Never>] = [:]
     private var pendingBatches: [PendingBatch] = []
     private var nextBatchContinuation: CheckedContinuation<PendingBatch?, Never>?
+    private var publishTask: Task<Void, Never>?
+    private var hasPendingPublish = false
 
-    init(conversionService: ImageConversionServing = ImageConversionService()) {
+    init(
+        conversionService: ImageConversionServing = ImageConversionService(),
+        publishThrottleNanoseconds: UInt64 = defaultPublishThrottleNanoseconds
+    ) {
         self.conversionService = conversionService
+        self.publishThrottleNanoseconds = publishThrottleNanoseconds
     }
 
     func enqueue(droppedURLs: [URL], format: OutputFormat, quality: Double) async {
@@ -35,7 +45,7 @@ final class ConversionQueueController: ConversionQueueControlling {
 
         guard !candidateURLs.isEmpty else {
             if !state.isProcessing && pendingBatches.isEmpty && discoveryTasks.isEmpty {
-                state = QueueStateSnapshot()
+                replaceInternalState(with: QueueStateSnapshot(), publishImmediately: true)
             }
             return
         }
@@ -70,22 +80,25 @@ final class ConversionQueueController: ConversionQueueControlling {
         discoveryTasks.values.forEach { $0.cancel() }
         discoveryTasks.removeAll()
         currentConversionTask?.cancel()
+        publishIfNeededImmediately()
         resolveNextBatchIfPossible()
     }
 
     fileprivate func apply(result: ConversionResult) {
-        state.processedImages += 1
-        state.originalBatchSizeBytes += result.originalSizeBytes
-        state.currentBatchSizeBytes += result.resultingSizeBytes
+        internalState.processedImages += 1
+        internalState.originalBatchSizeBytes += result.originalSizeBytes
+        internalState.currentBatchSizeBytes += result.resultingSizeBytes
 
         switch result.status {
         case .converted:
-            state.summary.converted += 1
+            internalState.summary.converted += 1
         case .skipped:
-            state.summary.skipped += 1
+            internalState.summary.skipped += 1
         case .failed:
-            state.summary.failed += 1
+            internalState.summary.failed += 1
         }
+
+        schedulePublishIfNeeded()
     }
 
     fileprivate func enqueueDiscovered(urls: [URL], format: OutputFormat, quality: Double) {
@@ -94,12 +107,16 @@ final class ConversionQueueController: ConversionQueueControlling {
         }
 
         pendingBatches.append(PendingBatch(urls: urls, format: format, quality: quality))
-        state.totalImages += urls.count
+        internalState.totalImages += urls.count
+        schedulePublishIfNeeded()
         resolveNextBatchIfPossible()
     }
 
     fileprivate func discoveryDidFinish(id: UUID) {
         discoveryTasks.removeValue(forKey: id)
+        if discoveryTasks.isEmpty && pendingBatches.isEmpty {
+            publishIfNeededImmediately()
+        }
         resolveNextBatchIfPossible()
     }
 
@@ -120,7 +137,8 @@ final class ConversionQueueController: ConversionQueueControlling {
     fileprivate func processingDidFinish() {
         currentConversionTask = nil
         clearQueueState()
-        state.isProcessing = false
+        internalState.isProcessing = false
+        publishIfNeededImmediately()
     }
 
     private func startProcessingIfNeeded() {
@@ -128,7 +146,7 @@ final class ConversionQueueController: ConversionQueueControlling {
             return
         }
 
-        state = QueueStateSnapshot(isProcessing: true)
+        replaceInternalState(with: QueueStateSnapshot(isProcessing: true), publishImmediately: true)
 
         let service = conversionService
         let progressSink = QueueProgressSink(controller: self)
@@ -177,6 +195,48 @@ final class ConversionQueueController: ConversionQueueControlling {
         pendingBatches.removeAll()
         discoveryTasks.removeAll()
         nextBatchContinuation = nil
+    }
+
+    private func replaceInternalState(with newState: QueueStateSnapshot, publishImmediately: Bool) {
+        internalState = newState
+        if publishImmediately {
+            publishIfNeededImmediately()
+        } else {
+            schedulePublishIfNeeded()
+        }
+    }
+
+    private func schedulePublishIfNeeded() {
+        hasPendingPublish = true
+
+        guard publishTask == nil else {
+            return
+        }
+
+        let throttle = publishThrottleNanoseconds
+        publishTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: throttle)
+            await MainActor.run {
+                self?.flushPendingPublish()
+            }
+        }
+    }
+
+    private func flushPendingPublish() {
+        publishTask = nil
+        guard hasPendingPublish else {
+            return
+        }
+
+        hasPendingPublish = false
+        state = internalState
+    }
+
+    private func publishIfNeededImmediately() {
+        publishTask?.cancel()
+        publishTask = nil
+        hasPendingPublish = false
+        state = internalState
     }
 }
 

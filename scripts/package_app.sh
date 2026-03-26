@@ -13,6 +13,7 @@ BUNDLE_VERSION="${BUNDLE_VERSION:-1}"
 DIST_DIR="$ROOT_DIR/dist"
 APP_BUNDLE_PATH="$DIST_DIR/$APP_NAME.app"
 ZIP_PATH="$DIST_DIR/$APP_NAME.zip"
+CLI_DOC_PATH="$DIST_DIR/${APP_NAME}-CLI.md"
 ICON_SOURCE_PNG="$ROOT_DIR/Assets/AppIcon.png"
 REQUIRED_TOOLS=(swift sips iconutil xattr codesign ditto mktemp)
 
@@ -74,7 +75,7 @@ trap 'rm -rf "$ICONSET_BASE_DIR" "$STAGING_DIR"' EXIT
 
 mkdir -p "$DIST_DIR"
 rm -rf "$APP_BUNDLE_PATH"
-rm -f "$ZIP_PATH" "$DIST_DIR/.DS_Store"
+rm -f "$ZIP_PATH" "$CLI_DOC_PATH" "$DIST_DIR/.DS_Store"
 mkdir -p "$MACOS_DIR" "$RESOURCES_DIR"
 
 if [[ ! -x "$EXECUTABLE_PATH" ]]; then
@@ -158,6 +159,58 @@ codesign --verify --deep "$APP_DIR"
 ditto "$APP_DIR" "$APP_BUNDLE_PATH"
 ditto -c -k --sequesterRsrc --keepParent "$APP_DIR" "$ZIP_PATH"
 
+cat > "$CLI_DOC_PATH" <<'MARKDOWN'
+# Image Changer CLI
+
+`Image Changer` installs its terminal command automatically when the app is launched.
+
+- Command name: `imagechanger`
+- Wrapper path: `/usr/local/bin/imagechanger`
+- Behavior: the wrapper forwards all arguments to the CLI bundled inside the current `.app`
+
+## How it works
+
+1. Launch `Image Changer` once.
+2. The app saves its current bundle path in persistent settings.
+3. The app creates or refreshes `/usr/local/bin/imagechanger`.
+4. If the app is moved and launched again, the saved path and wrapper are updated automatically.
+5. If the wrapper is run after the app has been deleted or moved away, the wrapper deletes itself and prints a friendly recovery message.
+
+## Usage
+
+```bash
+imagechanger [options] <file-or-folder> ...
+```
+
+## Options
+
+- `-f, --format <heic|png|jpg>`
+  - Output format
+  - Default: `heic`
+- `-q, --quality <value>`
+  - Quality for `jpg` and `heic`
+  - Accepts `40-100` or `0.40-1.00`
+  - Default: `85`
+- `-h, --help`
+  - Show help
+
+## Behavior
+
+- Folders are scanned recursively.
+- Supported images are converted in place.
+- Originals go to Trash only after a successful conversion.
+- `png` ignores quality.
+
+## Examples
+
+```bash
+imagechanger --format heic ~/Pictures/inbox
+imagechanger -f jpg -q 72 ./cover.png ./poster.webp
+imagechanger --help
+```
+MARKDOWN
+
 echo "Packaged app:"
 echo "  $APP_BUNDLE_PATH"
 echo "  $ZIP_PATH"
+echo "  $CLI_DOC_PATH"

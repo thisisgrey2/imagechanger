@@ -122,6 +122,7 @@ struct ConversionQueueControllerTests {
 
         await waitUntil { controller.state.processedImages == 1 }
         await controller.enqueue(droppedURLs: [testURL("pending.png")], format: .png, quality: 0.4)
+        await waitUntil { controller.state.totalImages == 4 }
         controller.cancel()
         await gate.releaseOne()
         await task.value
@@ -178,6 +179,93 @@ struct ConversionQueueControllerTests {
     }
 
     @Test
+    func rapidPerFileResultsAreCoalescedIntoFewerPublishedUpdates() async {
+        let results = (1 ... 6).map { index in
+            ConversionResult(
+                sourceURL: testURL("image-\(index).png"),
+                destinationURL: testURL("image-\(index).heic"),
+                status: .converted,
+                message: "ok",
+                originalSizeBytes: 10,
+                resultingSizeBytes: 8
+            )
+        }
+        let service = MockConversionService(results: results)
+        let controller = ConversionQueueController(
+            conversionService: service,
+            publishThrottleNanoseconds: 200_000_000
+        )
+        let observer = StateObserver()
+        controller.onStateChange = { state in
+            observer.record(state)
+        }
+
+        await controller.enqueue(droppedURLs: [testURL("batch")], format: .heic, quality: 0.85)
+
+        let snapshots = observer.snapshots
+        #expect(snapshots.count < results.count)
+        #expect(snapshots.last == controller.state)
+        #expect(controller.state.processedImages == results.count)
+    }
+
+    @Test
+    func rapidDiscoveryChunksAreCoalescedIntoFewerPublishedUpdates() async {
+        let chunks = [
+            [testURL("one.png")],
+            [testURL("two.png")],
+            [testURL("three.png")],
+            [testURL("four.png")],
+        ]
+        let service = MultiChunkDiscoveryMockConversionService(chunks: chunks)
+        let controller = ConversionQueueController(
+            conversionService: service,
+            publishThrottleNanoseconds: 200_000_000
+        )
+        let observer = StateObserver()
+        controller.onStateChange = { state in
+            observer.record(state)
+        }
+
+        await controller.enqueue(droppedURLs: [testURL("folder")], format: .heic, quality: 0.85)
+
+        let snapshots = observer.snapshots
+        let publishedTotals = Set(snapshots.map(\.totalImages))
+        #expect(publishedTotals.count < chunks.count + 1)
+        #expect(controller.state.totalImages == 4)
+        #expect(controller.state.processedImages == 4)
+    }
+
+    @Test
+    func cancelFlushesLatestVisibleStateWithoutWaitingForThrottleWindow() async {
+        let results: [ConversionResult] = [
+            .init(sourceURL: testURL("one.png"), destinationURL: testURL("one.heic"), status: .converted, message: "ok", originalSizeBytes: 10, resultingSizeBytes: 8),
+            .init(sourceURL: testURL("two.png"), destinationURL: testURL("two.heic"), status: .converted, message: "ok", originalSizeBytes: 10, resultingSizeBytes: 8),
+        ]
+        let service = MockConversionService(
+            results: results,
+            delayBetweenResultsNanoseconds: 5_000_000_000
+        )
+        let controller = ConversionQueueController(
+            conversionService: service,
+            publishThrottleNanoseconds: 5_000_000_000
+        )
+
+        let task = Task {
+            await controller.enqueue(droppedURLs: [testURL("batch")], format: .heic, quality: 0.85)
+        }
+
+        await waitUntil { controller.state.isProcessing }
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        controller.cancel()
+
+        await waitUntil(timeoutNanoseconds: 500_000_000) { controller.state.processedImages == 1 }
+        #expect(controller.state.processedImages == 1)
+
+        await task.value
+        #expect(controller.state.isProcessing == false)
+    }
+
+    @Test
     func videoDropsAreIgnoredBeforeTheyReachConversionService() async {
         let service = RecordingConversionService()
         let controller = ConversionQueueController(conversionService: service)
@@ -186,6 +274,15 @@ struct ConversionQueueControllerTests {
 
         #expect(service.expandedURLs.isEmpty)
         #expect(controller.state == QueueStateSnapshot())
+    }
+}
+
+@MainActor
+private final class StateObserver {
+    private(set) var snapshots: [QueueStateSnapshot] = []
+
+    func record(_ state: QueueStateSnapshot) {
+        snapshots.append(state)
     }
 }
 
@@ -236,6 +333,54 @@ private final class StreamingDiscoveryMockConversionService: ImageConversionServ
         await onChunk(firstChunk)
         await discoveryGate.wait()
         await onChunk(secondChunk)
+    }
+
+    func fileSizes(for urls: [URL]) -> [String: Int64] {
+        [:]
+    }
+
+    func convert(
+        urls: [URL],
+        format: OutputFormat,
+        quality: Double,
+        onEachResult: @escaping @Sendable (ConversionResult) async -> Void
+    ) async -> ConversionSummary {
+        var summary = ConversionSummary()
+
+        for url in urls {
+            await onEachResult(.init(
+                sourceURL: url,
+                destinationURL: url.deletingPathExtension().appendingPathExtension(format.fileExtension),
+                status: .converted,
+                message: "ok",
+                originalSizeBytes: 10,
+                resultingSizeBytes: 8
+            ))
+            summary.converted += 1
+        }
+
+        return summary
+    }
+}
+
+private final class MultiChunkDiscoveryMockConversionService: ImageConversionServing, @unchecked Sendable {
+    let chunks: [[URL]]
+
+    init(chunks: [[URL]]) {
+        self.chunks = chunks
+    }
+
+    func expandDroppedItems(_ urls: [URL]) -> [URL] {
+        chunks.flatMap { $0 }
+    }
+
+    func discoverDroppedItems(
+        _ urls: [URL],
+        onChunk: @escaping @Sendable ([URL]) async -> Void
+    ) async {
+        for chunk in chunks {
+            await onChunk(chunk)
+        }
     }
 
     func fileSizes(for urls: [URL]) -> [String: Int64] {
