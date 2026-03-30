@@ -24,6 +24,7 @@ enum InputImageFormat: String, CaseIterable, Sendable {
     case gif
     case heic
     case jpeg
+    case jpeg2000
     case png
     case psd
     case tiff
@@ -41,6 +42,8 @@ enum InputImageFormat: String, CaseIterable, Sendable {
             return ["heic", "heif"]
         case .jpeg:
             return ["jpg", "jpeg"]
+        case .jpeg2000:
+            return ["jp2", "j2k", "jpf", "jpx", "jpm", "mj2"]
         case .png:
             return ["png"]
         case .psd:
@@ -64,6 +67,12 @@ enum InputImageFormat: String, CaseIterable, Sendable {
             return ["public.heic", "public.heif"]
         case .jpeg:
             return ["public.jpeg"]
+        case .jpeg2000:
+            return [
+                "public.jpeg-2000",
+                "public.jpeg-2000-container",
+                "com.apple.private.auto-loop-gif-to-live-photo.jpeg-2000"
+            ]
         case .png:
             return ["public.png"]
         case .psd:

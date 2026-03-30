@@ -16,6 +16,8 @@ struct InputSupportTests {
     func extensionAliasesResolveToExpectedFormats() {
         #expect(InputFileClassifier.imageFormat(for: testURL("photo.jpg")) == .jpeg)
         #expect(InputFileClassifier.imageFormat(for: testURL("photo.jpeg")) == .jpeg)
+        #expect(InputFileClassifier.imageFormat(for: testURL("archive.jp2")) == .jpeg2000)
+        #expect(InputFileClassifier.imageFormat(for: testURL("archive.j2k")) == .jpeg2000)
         #expect(InputFileClassifier.imageFormat(for: testURL("photo.heif")) == .heic)
         #expect(InputFileClassifier.imageFormat(for: testURL("photo.heic")) == .heic)
         #expect(InputFileClassifier.imageFormat(for: testURL("scan.tif")) == .tiff)
@@ -35,10 +37,13 @@ struct InputSupportTests {
     @Test
     func knownImageFormatsRespectRuntimeDecoderCapabilities() {
         let jpegAndPngOnly = ImageDecodingCapabilities(supportedTypeIdentifiers: ["public.jpeg", "public.png"])
+        let jpeg2000Only = ImageDecodingCapabilities(supportedTypeIdentifiers: ["public.jpeg-2000"])
 
         #expect(InputFileClassifier.disposition(for: testURL("photo.jpg"), capabilities: jpegAndPngOnly) == .supportedImage)
         #expect(InputFileClassifier.disposition(for: testURL("graphic.avif"), capabilities: jpegAndPngOnly) == .unsupportedImage)
         #expect(InputFileClassifier.disposition(for: testURL("layout.psd"), capabilities: jpegAndPngOnly) == .unsupportedImage)
         #expect(InputFileClassifier.disposition(for: testURL("notes.txt"), capabilities: jpegAndPngOnly) == .unsupported)
+        #expect(InputFileClassifier.disposition(for: testURL("archive.jp2"), capabilities: jpeg2000Only) == .supportedImage)
+        #expect(InputFileClassifier.disposition(for: testURL("archive.jp2"), capabilities: jpegAndPngOnly) == .unsupportedImage)
     }
 }
