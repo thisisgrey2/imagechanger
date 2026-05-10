@@ -258,6 +258,7 @@ struct ConversionQueueControllerTests {
         try? await Task.sleep(nanoseconds: 50_000_000)
         controller.cancel()
 
+        #expect(controller.state.isProcessing == false)
         await waitUntil(timeoutNanoseconds: 500_000_000) { controller.state.processedImages == 1 }
         #expect(controller.state.processedImages == 1)
 

@@ -28,6 +28,10 @@ struct SingleImageConversionPipeline: Sendable {
 
         let originalSize = fileSystem.fileSize(at: url)
 
+        if Task.isCancelled {
+            return cancelledResult(sourceURL: url, originalSize: originalSize)
+        }
+
         guard InputFileClassifier.isSupportedImage(at: url) else {
             return skippedResult(
                 sourceURL: url,
@@ -48,7 +52,18 @@ struct SingleImageConversionPipeline: Sendable {
 
         do {
             try imageEncoder.convertImage(at: url, to: writePlan.writeURL, format: format, quality: quality)
+
+            if Task.isCancelled {
+                cleanUpCancelledWrite(for: writePlan)
+                return cancelledResult(sourceURL: url, originalSize: originalSize)
+            }
+
             let metadataWasPreserved = copyFileMetadata(from: url, to: writePlan.writeURL)
+
+            if Task.isCancelled {
+                cleanUpCancelledWrite(for: writePlan)
+                return cancelledResult(sourceURL: url, originalSize: originalSize)
+            }
 
             if writePlan.destinationExists {
                 try fileSystem.replaceItem(at: writePlan.destinationURL, with: writePlan.writeURL)
@@ -77,6 +92,14 @@ struct SingleImageConversionPipeline: Sendable {
         }
     }
 
+    private func cancelledResult(sourceURL: URL, originalSize: Int64) -> ConversionResult {
+        skippedResult(
+            sourceURL: sourceURL,
+            message: "Cancelled.",
+            size: originalSize
+        )
+    }
+
     private func skippedResult(sourceURL: URL, message: String, size: Int64) -> ConversionResult {
         ConversionResult(
             sourceURL: sourceURL,
@@ -97,6 +120,14 @@ struct SingleImageConversionPipeline: Sendable {
             originalSizeBytes: originalSize,
             resultingSizeBytes: originalSize
         )
+    }
+
+    private func cleanUpCancelledWrite(for writePlan: ConversionWritePlan) {
+        guard fileSystem.fileExists(atPath: writePlan.writeURL.path) else {
+            return
+        }
+
+        try? fileSystem.removeItem(at: writePlan.writeURL)
     }
 
     private func copyFileMetadata(from sourceURL: URL, to destinationURL: URL) -> Bool {

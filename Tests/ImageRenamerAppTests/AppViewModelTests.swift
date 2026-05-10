@@ -36,6 +36,7 @@ struct AppViewModelTests {
         #expect(viewModel.isProcessing == true)
         #expect(viewModel.totalImages == 4)
         #expect(viewModel.processedImages == 2)
+        #expect(viewModel.queuedImages == 2)
         #expect(viewModel.summary == ConversionSummary(converted: 1, skipped: 1, failed: 0))
         #expect(viewModel.savedSpaceSummary == SavedSpaceSummary(
             originalSizeText: "10.00 MB",

@@ -31,6 +31,7 @@ final class ConversionQueueController: ConversionQueueControlling {
     private var nextBatchContinuation: CheckedContinuation<PendingBatch?, Never>?
     private var publishTask: Task<Void, Never>?
     private var hasPendingPublish = false
+    private var isCancellationRequested = false
 
     init(
         conversionService: ImageConversionServing = ImageConversionService(),
@@ -76,15 +77,21 @@ final class ConversionQueueController: ConversionQueueControlling {
     }
 
     func cancel() {
+        isCancellationRequested = true
         pendingBatches.removeAll()
         discoveryTasks.values.forEach { $0.cancel() }
         discoveryTasks.removeAll()
         currentConversionTask?.cancel()
+        internalState.isProcessing = false
         publishIfNeededImmediately()
         resolveNextBatchIfPossible()
     }
 
     fileprivate func apply(result: ConversionResult) {
+        guard !isCancellationRequested else {
+            return
+        }
+
         internalState.processedImages += 1
         internalState.originalBatchSizeBytes += result.originalSizeBytes
         internalState.currentBatchSizeBytes += result.resultingSizeBytes
@@ -137,6 +144,7 @@ final class ConversionQueueController: ConversionQueueControlling {
     fileprivate func processingDidFinish() {
         currentConversionTask = nil
         clearQueueState()
+        isCancellationRequested = false
         internalState.isProcessing = false
         publishIfNeededImmediately()
     }
@@ -146,6 +154,7 @@ final class ConversionQueueController: ConversionQueueControlling {
             return
         }
 
+        isCancellationRequested = false
         replaceInternalState(with: QueueStateSnapshot(isProcessing: true), publishImmediately: true)
 
         let service = conversionService

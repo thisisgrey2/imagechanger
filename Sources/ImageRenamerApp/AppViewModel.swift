@@ -32,6 +32,10 @@ final class AppViewModel: ObservableObject {
         return Double(processedImages) / Double(totalImages)
     }
 
+    var queuedImages: Int {
+        max(totalImages - processedImages, 0)
+    }
+
     var savedSpaceSummary: SavedSpaceSummary? {
         guard originalBatchSizeBytes > 0 else {
             return nil

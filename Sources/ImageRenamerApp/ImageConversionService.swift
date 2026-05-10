@@ -67,6 +67,11 @@ struct ImageConversionService: ImageConversionServing, Sendable {
             let result = autoreleasepool {
                 convertSingle(url: url, format: format, quality: quality)
             }
+
+            if Task.isCancelled {
+                break
+            }
+
             await onEachResult(result)
 
             switch result.status {

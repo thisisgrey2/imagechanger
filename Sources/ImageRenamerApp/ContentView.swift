@@ -72,8 +72,9 @@ struct ContentView: View {
     }
 
     private var summaryPanel: some View {
-        HStack(spacing: 14) {
+        HStack(spacing: 8) {
             SummaryBadge(title: "Converted", count: viewModel.summary.converted, style: convertedBadgeStyle)
+            SummaryBadge(title: "Queued", count: viewModel.queuedImages, style: neutralBadgeStyle)
             SummaryBadge(title: "Skipped", count: viewModel.summary.skipped, style: neutralBadgeStyle)
             SummaryBadge(title: "Failed", count: viewModel.summary.failed, style: failedBadgeStyle)
         }
@@ -97,26 +98,24 @@ struct ContentView: View {
     }
 
     private var neutralBadgeBackground: Color {
-        Color.secondary.opacity(0.08)
+        Color(nsColor: .secondaryLabelColor).opacity(0.10)
     }
 
     private var neutralBadgeForeground: Color {
-        Color.secondary.opacity(0.9)
+        Color(nsColor: .secondaryLabelColor)
     }
 
     private var neutralBadgeStyle: SummaryBadgeStyle {
         SummaryBadgeStyle(
             backgroundColor: neutralBadgeBackground,
-            labelColor: neutralBadgeForeground,
-            valueColor: neutralBadgeForeground
+            foregroundColor: neutralBadgeForeground
         )
     }
 
     private var convertedBadgeStyle: SummaryBadgeStyle {
         SummaryBadgeStyle(
-            backgroundColor: Color.green.opacity(0.12),
-            labelColor: Color.green.opacity(0.95),
-            valueColor: .green
+            backgroundColor: Color(nsColor: .systemGreen).opacity(0.14),
+            foregroundColor: Color(nsColor: .systemGreen)
         )
     }
 
@@ -126,9 +125,8 @@ struct ContentView: View {
         }
 
         return SummaryBadgeStyle(
-            backgroundColor: Color.red.opacity(0.08),
-            labelColor: Color.red.opacity(0.95),
-            valueColor: .red
+            backgroundColor: Color(nsColor: .systemRed).opacity(0.12),
+            foregroundColor: Color(nsColor: .systemRed)
         )
     }
 
@@ -147,17 +145,18 @@ private struct SummaryBadge: View {
     let style: SummaryBadgeStyle
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 8) {
             Text(title)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(style.labelColor)
+                .font(.body.weight(.semibold))
+                .foregroundStyle(style.foregroundColor)
 
             Text("\(count)")
-                .font(.system(size: 12, weight: .semibold))
+                .font(.body.weight(.semibold))
                 .monospacedDigit()
-                .foregroundStyle(style.valueColor)
+                .foregroundStyle(style.foregroundColor)
         }
-        .padding(.horizontal, 18)
+        .fixedSize(horizontal: true, vertical: false)
+        .padding(.horizontal, 16)
         .padding(.vertical, 12)
         .background(
             Capsule(style: .continuous)
@@ -168,6 +167,5 @@ private struct SummaryBadge: View {
 
 private struct SummaryBadgeStyle {
     let backgroundColor: Color
-    let labelColor: Color
-    let valueColor: Color
+    let foregroundColor: Color
 }
