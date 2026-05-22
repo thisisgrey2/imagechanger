@@ -2,6 +2,7 @@ import Foundation
 import ImageIO
 
 protocol ImageEncoding: Sendable {
+    func isAnimatedGIF(at sourceURL: URL) throws -> Bool
     func convertImage(at sourceURL: URL, to destinationURL: URL, format: OutputFormat, quality: Double) throws
 }
 
@@ -26,6 +27,14 @@ enum ImageConversionError: LocalizedError {
 }
 
 struct DefaultImageEncoder: ImageEncoding {
+    func isAnimatedGIF(at sourceURL: URL) throws -> Bool {
+        guard let source = CGImageSourceCreateWithURL(sourceURL as CFURL, nil) else {
+            throw ImageConversionError.unreadableSource
+        }
+
+        return CGImageSourceGetCount(source) > 1
+    }
+
     func convertImage(at sourceURL: URL, to destinationURL: URL, format: OutputFormat, quality: Double) throws {
         guard let source = CGImageSourceCreateWithURL(sourceURL as CFURL, nil),
               let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {

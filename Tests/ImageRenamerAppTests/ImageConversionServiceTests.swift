@@ -195,6 +195,28 @@ struct ImageConversionServiceTests {
     }
 
     @Test
+    func animatedGifsAreSkippedAndLeftUnchanged() {
+        let source = URL(fileURLWithPath: "/tmp/loop.gif")
+        let fileSystem = MockFileSystem(fileSizes: [source: 1_500_000])
+        let encoder = MockImageEncoder(animatedGIFURLs: [source])
+        let service = ImageConversionService(
+            fileSystem: fileSystem,
+            finderMetadataService: MockFinderMetadataService(),
+            imageEncoder: encoder
+        )
+
+        let result = service.convertSingle(url: source, format: .heic, quality: 0.8)
+
+        #expect(result.status == .skipped)
+        #expect(result.message == "Animated GIFs are left unchanged.")
+        #expect(result.destinationURL == nil)
+        #expect(result.originalSizeBytes == 1_500_000)
+        #expect(result.resultingSizeBytes == 1_500_000)
+        #expect(encoder.convertedInputs.isEmpty)
+        #expect(fileSystem.trashedItems.isEmpty)
+    }
+
+    @Test
     func metadataCopyFailureKeepsConversionSuccessful() {
         let source = URL(fileURLWithPath: "/tmp/tagged.png")
         let fileSystem = MockFileSystem()
@@ -401,9 +423,15 @@ private final class MockFinderMetadataService: FinderMetadataServing, @unchecked
 private final class MockImageEncoder: ImageEncoding, @unchecked Sendable {
     var convertedInputs: [(URL, URL, OutputFormat)] = []
     private let shouldThrow: Bool
+    private let animatedGIFURLs: Set<URL>
 
-    init(shouldThrow: Bool = false) {
+    init(shouldThrow: Bool = false, animatedGIFURLs: Set<URL> = []) {
         self.shouldThrow = shouldThrow
+        self.animatedGIFURLs = animatedGIFURLs
+    }
+
+    func isAnimatedGIF(at sourceURL: URL) throws -> Bool {
+        animatedGIFURLs.contains(sourceURL)
     }
 
     func convertImage(at sourceURL: URL, to destinationURL: URL, format: OutputFormat, quality: Double) throws {

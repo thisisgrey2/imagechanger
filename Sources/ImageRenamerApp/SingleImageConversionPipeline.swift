@@ -40,6 +40,24 @@ struct SingleImageConversionPipeline: Sendable {
             )
         }
 
+        if InputFileClassifier.imageFormat(for: url) == .gif {
+            do {
+                if try imageEncoder.isAnimatedGIF(at: url) {
+                    return skippedResult(
+                        sourceURL: url,
+                        message: "Animated GIFs are left unchanged.",
+                        size: originalSize
+                    )
+                }
+            } catch {
+                return failedResult(
+                    sourceURL: url,
+                    message: error.localizedDescription,
+                    originalSize: originalSize
+                )
+            }
+        }
+
         if format.matches(pathExtension: url.pathExtension) {
             return skippedResult(
                 sourceURL: url,
