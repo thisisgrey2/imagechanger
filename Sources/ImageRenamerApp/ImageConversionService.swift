@@ -11,6 +11,7 @@ protocol ImageConversionServing: Sendable {
         urls: [URL],
         format: OutputFormat,
         quality: Double,
+        recompressIfSameFormat: Bool,
         onEachResult: @escaping @Sendable (ConversionResult) async -> Void
     ) async -> ConversionSummary
 }
@@ -55,6 +56,7 @@ struct ImageConversionService: ImageConversionServing, Sendable {
         urls: [URL],
         format: OutputFormat,
         quality: Double,
+        recompressIfSameFormat: Bool,
         onEachResult: @escaping @Sendable (ConversionResult) async -> Void
     ) async -> ConversionSummary {
         var summary = ConversionSummary()
@@ -65,7 +67,12 @@ struct ImageConversionService: ImageConversionServing, Sendable {
             }
 
             let result = autoreleasepool {
-                convertSingle(url: url, format: format, quality: quality)
+                convertSingle(
+                    url: url,
+                    format: format,
+                    quality: quality,
+                    recompressIfSameFormat: recompressIfSameFormat
+                )
             }
 
             if Task.isCancelled {
@@ -87,8 +94,18 @@ struct ImageConversionService: ImageConversionServing, Sendable {
         return summary
     }
 
-    func convertSingle(url: URL, format: OutputFormat, quality: Double) -> ConversionResult {
-        singleImageConverter.convertSingle(url: url, format: format, quality: quality)
+    func convertSingle(
+        url: URL,
+        format: OutputFormat,
+        quality: Double,
+        recompressIfSameFormat: Bool = false
+    ) -> ConversionResult {
+        singleImageConverter.convertSingle(
+            url: url,
+            format: format,
+            quality: quality,
+            recompressIfSameFormat: recompressIfSameFormat
+        )
     }
 }
 

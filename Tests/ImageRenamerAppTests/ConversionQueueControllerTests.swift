@@ -15,7 +15,7 @@ struct ConversionQueueControllerTests {
         let controller = ConversionQueueController(conversionService: service)
 
         let task = Task {
-            await controller.enqueue(droppedURLs: [testURL("batch")], format: .heic, quality: 0.85)
+            await controller.enqueue(droppedURLs: [testURL("batch")], format: .heic, quality: 0.85, recompressIfSameFormat: false)
         }
 
         await waitUntil { controller.state.processedImages == 1 }
@@ -49,11 +49,11 @@ struct ConversionQueueControllerTests {
         let controller = ConversionQueueController(conversionService: service)
 
         let task = Task {
-            await controller.enqueue(droppedURLs: [testURL("first.png"), testURL("second.png")], format: .heic, quality: 0.85)
+            await controller.enqueue(droppedURLs: [testURL("first.png"), testURL("second.png")], format: .heic, quality: 0.85, recompressIfSameFormat: false)
         }
 
         await waitUntil { controller.state.processedImages == 1 }
-        await controller.enqueue(droppedURLs: [testURL("third.png")], format: .png, quality: 0.4)
+        await controller.enqueue(droppedURLs: [testURL("third.png")], format: .png, quality: 0.4, recompressIfSameFormat: false)
 
         await waitUntil { controller.state.totalImages == 3 }
         #expect(controller.state.totalImages == 3)
@@ -84,16 +84,16 @@ struct ConversionQueueControllerTests {
         let controller = ConversionQueueController(conversionService: service)
 
         let task = Task {
-            await controller.enqueue(droppedURLs: [testURL("first.png")], format: .heic, quality: 0.85)
+            await controller.enqueue(droppedURLs: [testURL("first.png")], format: .heic, quality: 0.85, recompressIfSameFormat: false)
         }
 
         await waitUntil { controller.state.processedImages == 1 }
-        await controller.enqueue(droppedURLs: [testURL("second.png")], format: .jpg, quality: 0.45)
+        await controller.enqueue(droppedURLs: [testURL("second.png")], format: .jpg, quality: 0.45, recompressIfSameFormat: true)
         await task.value
 
         #expect(service.convertInvocations == [
-            .init(urls: [testURL("first.png")], format: .heic, quality: 0.85),
-            .init(urls: [testURL("second.png")], format: .jpg, quality: 0.45),
+            .init(urls: [testURL("first.png")], format: .heic, quality: 0.85, recompressIfSameFormat: false),
+            .init(urls: [testURL("second.png")], format: .jpg, quality: 0.45, recompressIfSameFormat: true),
         ])
     }
 
@@ -117,11 +117,11 @@ struct ConversionQueueControllerTests {
         )
 
         let task = Task {
-            await controller.enqueue(droppedURLs: [testURL("one.png"), testURL("two.png"), testURL("three.png")], format: .heic, quality: 0.85)
+            await controller.enqueue(droppedURLs: [testURL("one.png"), testURL("two.png"), testURL("three.png")], format: .heic, quality: 0.85, recompressIfSameFormat: false)
         }
 
         await waitUntil { controller.state.processedImages == 1 }
-        await controller.enqueue(droppedURLs: [testURL("pending.png")], format: .png, quality: 0.4)
+        await controller.enqueue(droppedURLs: [testURL("pending.png")], format: .png, quality: 0.4, recompressIfSameFormat: false)
         await waitUntil { controller.state.totalImages == 4 }
         controller.cancel()
         await gate.releaseOne()
@@ -142,7 +142,7 @@ struct ConversionQueueControllerTests {
         ]
         let controller = ConversionQueueController(conversionService: MockConversionService(results: results))
 
-        await controller.enqueue(droppedURLs: [testURL("batch")], format: .heic, quality: 0.85)
+        await controller.enqueue(droppedURLs: [testURL("batch")], format: .heic, quality: 0.85, recompressIfSameFormat: false)
 
         #expect(controller.state.isProcessing == false)
         #expect(controller.state.processedImages == controller.state.totalImages)
@@ -162,7 +162,7 @@ struct ConversionQueueControllerTests {
         let controller = ConversionQueueController(conversionService: service)
 
         let task = Task {
-            await controller.enqueue(droppedURLs: [testURL("folder")], format: .heic, quality: 0.85)
+            await controller.enqueue(droppedURLs: [testURL("folder")], format: .heic, quality: 0.85, recompressIfSameFormat: false)
         }
 
         await waitUntil { controller.state.processedImages == 1 }
@@ -200,7 +200,7 @@ struct ConversionQueueControllerTests {
             observer.record(state)
         }
 
-        await controller.enqueue(droppedURLs: [testURL("batch")], format: .heic, quality: 0.85)
+        await controller.enqueue(droppedURLs: [testURL("batch")], format: .heic, quality: 0.85, recompressIfSameFormat: false)
 
         let snapshots = observer.snapshots
         #expect(snapshots.count < results.count)
@@ -226,7 +226,7 @@ struct ConversionQueueControllerTests {
             observer.record(state)
         }
 
-        await controller.enqueue(droppedURLs: [testURL("folder")], format: .heic, quality: 0.85)
+        await controller.enqueue(droppedURLs: [testURL("folder")], format: .heic, quality: 0.85, recompressIfSameFormat: false)
 
         let snapshots = observer.snapshots
         let publishedTotals = Set(snapshots.map(\.totalImages))
@@ -251,7 +251,7 @@ struct ConversionQueueControllerTests {
         )
 
         let task = Task {
-            await controller.enqueue(droppedURLs: [testURL("batch")], format: .heic, quality: 0.85)
+            await controller.enqueue(droppedURLs: [testURL("batch")], format: .heic, quality: 0.85, recompressIfSameFormat: false)
         }
 
         await waitUntil { controller.state.isProcessing }
@@ -271,7 +271,7 @@ struct ConversionQueueControllerTests {
         let service = RecordingConversionService()
         let controller = ConversionQueueController(conversionService: service)
 
-        await controller.enqueue(droppedURLs: [testURL("clip.mp4")], format: .heic, quality: 0.85)
+        await controller.enqueue(droppedURLs: [testURL("clip.mp4")], format: .heic, quality: 0.85, recompressIfSameFormat: false)
 
         #expect(service.expandedURLs.isEmpty)
         #expect(controller.state == QueueStateSnapshot())
@@ -306,6 +306,7 @@ private final class RecordingConversionService: ImageConversionServing, @uncheck
         urls: [URL],
         format: OutputFormat,
         quality: Double,
+        recompressIfSameFormat: Bool,
         onEachResult: @escaping @Sendable (ConversionResult) async -> Void
     ) async -> ConversionSummary {
         ConversionSummary()
@@ -344,6 +345,7 @@ private final class StreamingDiscoveryMockConversionService: ImageConversionServ
         urls: [URL],
         format: OutputFormat,
         quality: Double,
+        recompressIfSameFormat: Bool,
         onEachResult: @escaping @Sendable (ConversionResult) async -> Void
     ) async -> ConversionSummary {
         var summary = ConversionSummary()
@@ -392,6 +394,7 @@ private final class MultiChunkDiscoveryMockConversionService: ImageConversionSer
         urls: [URL],
         format: OutputFormat,
         quality: Double,
+        recompressIfSameFormat: Bool,
         onEachResult: @escaping @Sendable (ConversionResult) async -> Void
     ) async -> ConversionSummary {
         var summary = ConversionSummary()
@@ -438,9 +441,15 @@ private final class QueueingMockConversionService: ImageConversionServing, @unch
         urls: [URL],
         format: OutputFormat,
         quality: Double,
+        recompressIfSameFormat: Bool,
         onEachResult: @escaping @Sendable (ConversionResult) async -> Void
     ) async -> ConversionSummary {
-        convertInvocations.append(ConvertInvocation(urls: urls, format: format, quality: quality))
+        convertInvocations.append(.init(
+            urls: urls,
+            format: format,
+            quality: quality,
+            recompressIfSameFormat: recompressIfSameFormat
+        ))
 
         let key = BatchKey(urls: urls)
         let results = queuedResults[key] ?? []
@@ -483,6 +492,7 @@ private struct ConvertInvocation: Equatable {
     let urls: [URL]
     let format: OutputFormat
     let quality: Double
+    let recompressIfSameFormat: Bool
 }
 
 private struct MockConversionService: ImageConversionServing {
@@ -504,6 +514,7 @@ private struct MockConversionService: ImageConversionServing {
         urls: [URL],
         format: OutputFormat,
         quality: Double,
+        recompressIfSameFormat: Bool,
         onEachResult: @escaping @Sendable (ConversionResult) async -> Void
     ) async -> ConversionSummary {
         var summary = ConversionSummary()

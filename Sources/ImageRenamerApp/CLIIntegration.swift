@@ -64,7 +64,8 @@ enum ImageChangerCLI {
             let summary = await service.convert(
                 urls: discoveredURLs,
                 format: options.format,
-                quality: options.quality
+                quality: options.quality,
+                recompressIfSameFormat: false
             ) { result in
                 print(message(for: result))
             }
@@ -100,8 +101,8 @@ Usage:
   \(CLICommandConfiguration.commandName) [options] <file-or-folder> ...
 
 Options:
-  -f, --format <heic|png|jpg>   Output format. Defaults to heic.
-  -q, --quality <value>         Quality for JPG/HEIC. Accepts 40-100 or 0.40-1.00. Defaults to 85.
+  -f, --format <heic|webp|png|jpg>   Output format. Defaults to heic.
+  -q, --quality <value>             Quality for HEIC/WEBP/JPG. Accepts 40-100 or 0.40-1.00. Defaults to 85.
   -h, --help                    Show this help message.
 
 Behavior:
@@ -109,6 +110,7 @@ Behavior:
   - Supported images are converted in place.
   - Originals go to Trash only after a successful conversion.
   - PNG ignores quality.
+  - WEBP output uses the encoder bundled inside the app.
 """
 }
 
@@ -228,6 +230,10 @@ private struct CLIOptions {
             throw CLIError.missingInput
         }
 
+        if !showsHelp && !format.isWritable {
+            throw CLIError.unavailableFormat(format)
+        }
+
         self.format = format
         self.quality = quality
         self.inputURLs = inputPaths.map(CLIOptions.url(for:))
@@ -266,17 +272,20 @@ private enum CLIError: Error {
     case invalidQuality
     case missingInput
     case unknownOption(String)
+    case unavailableFormat(OutputFormat)
 
     var description: String {
         switch self {
         case .invalidFormat:
-            return "Invalid format. Use heic, png, or jpg."
+            return "Invalid format. Use heic, webp, png, or jpg."
         case .invalidQuality:
             return "Invalid quality. Use 40-100 or 0.40-1.00."
         case .missingInput:
             return "Please provide at least one file or folder."
         case let .unknownOption(option):
             return "Unknown option: \(option)"
+        case .unavailableFormat(let format):
+            return "This Mac cannot write \(format.displayName) images."
         }
     }
 }

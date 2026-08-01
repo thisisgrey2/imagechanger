@@ -8,6 +8,42 @@
 		<data>
 		26n2Z6YGRNfjkNnIJdlx7Hk7J78=
 		</data>
+		<key>Resources/Frameworks/libjpeg.8.dylib</key>
+		<data>
+		WEIp5OvbpyNVJaZAhKK70YQ8oJk=
+		</data>
+		<key>Resources/Frameworks/liblzma.5.dylib</key>
+		<data>
+		YAm/exKpEaXXiPvaUY8CJE98odQ=
+		</data>
+		<key>Resources/Frameworks/libpng16.16.dylib</key>
+		<data>
+		g2B1Gw4YzAlkeO3TMRbS0RYiKBY=
+		</data>
+		<key>Resources/Frameworks/libsharpyuv.0.dylib</key>
+		<data>
+		ZYFU0kkg/MEiJdMvvBQS4GAXro4=
+		</data>
+		<key>Resources/Frameworks/libtiff.6.dylib</key>
+		<data>
+		3uuoAVurYg4/j7iuKOb3yDIgq68=
+		</data>
+		<key>Resources/Frameworks/libwebp.7.dylib</key>
+		<data>
+		bbcE7pMjt1SCe/iWYAccY8GOQ7U=
+		</data>
+		<key>Resources/Frameworks/libwebpdemux.2.dylib</key>
+		<data>
+		sqPPxvczb659xo1387GA2m/1Tw4=
+		</data>
+		<key>Resources/Frameworks/libzstd.1.dylib</key>
+		<data>
+		pNdFeG3IecoYKLDirFA2nfYJD60=
+		</data>
+		<key>Resources/Tools/cwebp</key>
+		<data>
+		pfkCQaxIj066BuppIwfjJUymHS4=
+		</data>
 	</dict>
 	<key>files2</key>
 	<dict>
@@ -16,6 +52,69 @@
 			<key>hash2</key>
 			<data>
 			aeNfSuNrZP/uAvM9P+3EBa6sQjHHiN2LV4JLNjVVyYc=
+			</data>
+		</dict>
+		<key>Resources/Frameworks/libjpeg.8.dylib</key>
+		<dict>
+			<key>hash2</key>
+			<data>
+			5IFBC5QILOXeWrc0zLJd6Lo2OQnZG0zyEo0spwW39ec=
+			</data>
+		</dict>
+		<key>Resources/Frameworks/liblzma.5.dylib</key>
+		<dict>
+			<key>hash2</key>
+			<data>
+			vbkccBqhj9sZCWplRiAAYg6YcPdJp3PLnoosmBf7jTs=
+			</data>
+		</dict>
+		<key>Resources/Frameworks/libpng16.16.dylib</key>
+		<dict>
+			<key>hash2</key>
+			<data>
+			54L9x5R0i5Z7aeQTJziC06b54c+e1cdX1KueN6yfFFY=
+			</data>
+		</dict>
+		<key>Resources/Frameworks/libsharpyuv.0.dylib</key>
+		<dict>
+			<key>hash2</key>
+			<data>
+			A7lL8VKHlEjSzP9UW2MgmNzm51Sr+mZnOMZ4XU1YFF8=
+			</data>
+		</dict>
+		<key>Resources/Frameworks/libtiff.6.dylib</key>
+		<dict>
+			<key>hash2</key>
+			<data>
+			F6iOVIE4YRUsMaV30D+D696Um5tFM6saL/RPz14rHJo=
+			</data>
+		</dict>
+		<key>Resources/Frameworks/libwebp.7.dylib</key>
+		<dict>
+			<key>hash2</key>
+			<data>
+			4+NOer7UUJMqHlUyHsUpfa2kxCCuXv+RCm0RFiHNxTQ=
+			</data>
+		</dict>
+		<key>Resources/Frameworks/libwebpdemux.2.dylib</key>
+		<dict>
+			<key>hash2</key>
+			<data>
+			3p9QSKgGmnqtz0JUJYZu0R1s2JYExsA9mTnvoUfOyrs=
+			</data>
+		</dict>
+		<key>Resources/Frameworks/libzstd.1.dylib</key>
+		<dict>
+			<key>hash2</key>
+			<data>
+			fp+yJusu81oEM3VIzMQ73MegHloadcZT7MFEDbJX4ao=
+			</data>
+		</dict>
+		<key>Resources/Tools/cwebp</key>
+		<dict>
+			<key>hash2</key>
+			<data>
+			xYgNGLxLtp7vfwzS5h/FH3yO8AFDLZDQZELSkifPcDI=
 			</data>
 		</dict>
 	</dict>

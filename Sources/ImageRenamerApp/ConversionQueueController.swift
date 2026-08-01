@@ -5,7 +5,7 @@ protocol ConversionQueueControlling: AnyObject {
     var state: QueueStateSnapshot { get }
     var onStateChange: ((QueueStateSnapshot) -> Void)? { get set }
 
-    func enqueue(droppedURLs: [URL], format: OutputFormat, quality: Double) async
+    func enqueue(droppedURLs: [URL], format: OutputFormat, quality: Double, recompressIfSameFormat: Bool) async
     func cancel()
 }
 
@@ -41,7 +41,7 @@ final class ConversionQueueController: ConversionQueueControlling {
         self.publishThrottleNanoseconds = publishThrottleNanoseconds
     }
 
-    func enqueue(droppedURLs: [URL], format: OutputFormat, quality: Double) async {
+    func enqueue(droppedURLs: [URL], format: OutputFormat, quality: Double, recompressIfSameFormat: Bool) async {
         let candidateURLs = InputFileClassifier.acceptedDropURLs(from: droppedURLs)
 
         guard !candidateURLs.isEmpty else {
@@ -66,7 +66,12 @@ final class ConversionQueueController: ConversionQueueControlling {
 
             await service.discoverDroppedItems(candidateURLs) { urls in
                 guard !Task.isCancelled else { return }
-                await progressSink.enqueueDiscovered(urls: urls, format: format, quality: quality)
+                await progressSink.enqueueDiscovered(
+                    urls: urls,
+                    format: format,
+                    quality: quality,
+                    recompressIfSameFormat: recompressIfSameFormat
+                )
             }
         }
         discoveryTasks[discoveryID] = discoveryTask
@@ -108,12 +113,17 @@ final class ConversionQueueController: ConversionQueueControlling {
         schedulePublishIfNeeded()
     }
 
-    fileprivate func enqueueDiscovered(urls: [URL], format: OutputFormat, quality: Double) {
+    fileprivate func enqueueDiscovered(urls: [URL], format: OutputFormat, quality: Double, recompressIfSameFormat: Bool) {
         guard !urls.isEmpty else {
             return
         }
 
-        pendingBatches.append(PendingBatch(urls: urls, format: format, quality: quality))
+        pendingBatches.append(PendingBatch(
+            urls: urls,
+            format: format,
+            quality: quality,
+            recompressIfSameFormat: recompressIfSameFormat
+        ))
         internalState.totalImages += urls.count
         schedulePublishIfNeeded()
         resolveNextBatchIfPossible()
@@ -164,7 +174,12 @@ final class ConversionQueueController: ConversionQueueControlling {
                 let nextBatch = await progressSink.nextBatch()
                 guard let nextBatch else { break }
 
-                _ = await service.convert(urls: nextBatch.urls, format: nextBatch.format, quality: nextBatch.quality) { result in
+                _ = await service.convert(
+                    urls: nextBatch.urls,
+                    format: nextBatch.format,
+                    quality: nextBatch.quality,
+                    recompressIfSameFormat: nextBatch.recompressIfSameFormat
+                ) { result in
                     await progressSink.send(result)
                 }
             }
@@ -253,6 +268,7 @@ private struct PendingBatch: Sendable {
     let urls: [URL]
     let format: OutputFormat
     let quality: Double
+    let recompressIfSameFormat: Bool
 }
 
 private final class QueueProgressSink: @unchecked Sendable {
@@ -266,8 +282,13 @@ private final class QueueProgressSink: @unchecked Sendable {
         await controller?.apply(result: result)
     }
 
-    func enqueueDiscovered(urls: [URL], format: OutputFormat, quality: Double) async {
-        await controller?.enqueueDiscovered(urls: urls, format: format, quality: quality)
+    func enqueueDiscovered(urls: [URL], format: OutputFormat, quality: Double, recompressIfSameFormat: Bool) async {
+        await controller?.enqueueDiscovered(
+            urls: urls,
+            format: format,
+            quality: quality,
+            recompressIfSameFormat: recompressIfSameFormat
+        )
     }
 
     func finishDiscovery(id: UUID) async {

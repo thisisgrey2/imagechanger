@@ -1,8 +1,10 @@
 import Foundation
+import ImageIO
 import UniformTypeIdentifiers
 
 enum OutputFormat: String, CaseIterable, Identifiable, Sendable {
     case heic
+    case webp
     case png
     case jpg
 
@@ -14,6 +16,8 @@ enum OutputFormat: String, CaseIterable, Identifiable, Sendable {
             return "PNG"
         case .heic:
             return "HEIC"
+        case .webp:
+            return "WEBP"
         case .jpg:
             return "JPG"
         }
@@ -29,6 +33,8 @@ enum OutputFormat: String, CaseIterable, Identifiable, Sendable {
             return .png
         case .heic:
             return .heic
+        case .webp:
+            return UTType("org.webmproject.webp") ?? UTType(filenameExtension: "webp") ?? .data
         case .jpg:
             return .jpeg
         }
@@ -36,6 +42,27 @@ enum OutputFormat: String, CaseIterable, Identifiable, Sendable {
 
     var supportsQuality: Bool {
         self != .png
+    }
+
+    var isWritable: Bool {
+        if self == .webp {
+            return WebPEncoderTool.executableURL() != nil
+        }
+
+        let writableIdentifiers = (CGImageDestinationCopyTypeIdentifiers() as? [String]) ?? []
+        let destinationType = utType
+
+        return writableIdentifiers.contains { identifier in
+            guard let writableType = UTType(identifier) else {
+                return identifier == destinationType.identifier
+            }
+
+            return writableType.conforms(to: destinationType) || destinationType.conforms(to: writableType)
+        }
+    }
+
+    static var availableCases: [OutputFormat] {
+        allCases.filter(\.isWritable)
     }
 
     func matches(pathExtension: String) -> Bool {
@@ -46,6 +73,8 @@ enum OutputFormat: String, CaseIterable, Identifiable, Sendable {
             return value == "png"
         case .heic:
             return value == "heic" || value == "heif"
+        case .webp:
+            return value == "webp"
         case .jpg:
             return value == "jpg" || value == "jpeg"
         }

@@ -10,12 +10,14 @@ struct AppViewModelTests {
         let viewModel = AppViewModel(queueController: controller)
         viewModel.selectedFormat = .jpg
         viewModel.quality = 0.65
+        viewModel.recompressFiles = true
 
         await viewModel.startConversion(for: [testURL("one.png"), testURL("two.png")])
 
         #expect(controller.enqueuedDrops == [[testURL("one.png"), testURL("two.png")]])
         #expect(controller.enqueuedFormats == [.jpg])
         #expect(controller.enqueuedQualities == [0.65])
+        #expect(controller.enqueuedRecompressFlags == [true])
     }
 
     @Test
@@ -111,12 +113,14 @@ private final class MockQueueController: ConversionQueueControlling {
     private(set) var enqueuedDrops: [[URL]] = []
     private(set) var enqueuedFormats: [OutputFormat] = []
     private(set) var enqueuedQualities: [Double] = []
+    private(set) var enqueuedRecompressFlags: [Bool] = []
     private(set) var cancelCallCount = 0
 
-    func enqueue(droppedURLs: [URL], format: OutputFormat, quality: Double) async {
+    func enqueue(droppedURLs: [URL], format: OutputFormat, quality: Double, recompressIfSameFormat: Bool) async {
         enqueuedDrops.append(droppedURLs)
         enqueuedFormats.append(format)
         enqueuedQualities.append(quality)
+        enqueuedRecompressFlags.append(recompressIfSameFormat)
     }
 
     func cancel() {

@@ -22,11 +22,11 @@ imagechanger [options] <file-or-folder> ...
 
 ## Options
 
-- `-f, --format <heic|png|jpg>`
+- `-f, --format <heic|webp|png|jpg>`
   - Output format
   - Default: `heic`
 - `-q, --quality <value>`
-  - Quality for `jpg` and `heic`
+  - Quality for `heic`, `webp`, and `jpg`
   - Accepts `40-100` or `0.40-1.00`
   - Default: `85`
 - `-h, --help`
@@ -38,11 +38,13 @@ imagechanger [options] <file-or-folder> ...
 - Supported images are converted in place.
 - Originals go to Trash only after a successful conversion.
 - `png` ignores quality.
+- `webp` output uses the encoder bundled inside the app.
 
 ## Examples
 
 ```bash
 imagechanger --format heic ~/Pictures/inbox
+imagechanger --format webp -q 80 ~/Pictures/screenshots
 imagechanger -f jpg -q 72 ./cover.png ./poster.webp
 imagechanger --help
 ```

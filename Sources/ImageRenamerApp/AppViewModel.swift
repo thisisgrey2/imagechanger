@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 final class AppViewModel: ObservableObject {
     @Published var selectedFormat: OutputFormat = .heic
     @Published var quality: Double = 0.85
+    @Published var recompressFiles = false
     @Published var isTargeted = false
     @Published var isProcessing = false
     @Published var totalImages = 0
@@ -104,7 +105,12 @@ final class AppViewModel: ObservableObject {
     }
 
     func startConversion(for droppedURLs: [URL]) async {
-        await queueController.enqueue(droppedURLs: droppedURLs, format: selectedFormat, quality: quality)
+        await queueController.enqueue(
+            droppedURLs: droppedURLs,
+            format: selectedFormat,
+            quality: quality,
+            recompressIfSameFormat: recompressFiles
+        )
     }
 
     func cancelConversion() {

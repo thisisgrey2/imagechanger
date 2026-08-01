@@ -9,12 +9,15 @@ struct ImageConversionServiceTests {
     func outputFormatMappingsAreCorrect() {
         #expect(OutputFormat.png.fileExtension == "png")
         #expect(OutputFormat.heic.fileExtension == "heic")
+        #expect(OutputFormat.webp.fileExtension == "webp")
         #expect(OutputFormat.jpg.fileExtension == "jpg")
         #expect(OutputFormat.png.supportsQuality == false)
         #expect(OutputFormat.heic.supportsQuality)
+        #expect(OutputFormat.webp.supportsQuality)
         #expect(OutputFormat.jpg.supportsQuality)
         #expect(OutputFormat.jpg.matches(pathExtension: "jpeg"))
         #expect(OutputFormat.heic.matches(pathExtension: "heif"))
+        #expect(OutputFormat.webp.matches(pathExtension: "webp"))
     }
 
     @Test
@@ -264,6 +267,55 @@ struct ImageConversionServiceTests {
     }
 
     @Test
+    func sameFormatFilesAreSkippedByDefault() {
+        let source = URL(fileURLWithPath: "/tmp/photo.heic")
+        let fileSystem = MockFileSystem(fileSizes: [source: 1_500_000])
+        let encoder = MockImageEncoder()
+        let service = ImageConversionService(
+            fileSystem: fileSystem,
+            finderMetadataService: MockFinderMetadataService(),
+            imageEncoder: encoder
+        )
+
+        let result = service.convertSingle(url: source, format: .heic, quality: 0.75)
+
+        #expect(result.status == .skipped)
+        #expect(result.message == "Already in HEIC format.")
+        #expect(encoder.convertedInputs.isEmpty)
+        #expect(fileSystem.replacedItems.isEmpty)
+        #expect(fileSystem.trashedItems.isEmpty)
+    }
+
+    @Test
+    func sameFormatFilesCanBeRecompressedInPlaceWhenRequested() {
+        let source = URL(fileURLWithPath: "/tmp/photo.heic")
+        let fileSystem = MockFileSystem(existingPaths: [source.path], fileSizes: [source: 1_500_000])
+        let encoder = MockImageEncoder()
+        let service = ImageConversionService(
+            fileSystem: fileSystem,
+            finderMetadataService: MockFinderMetadataService(),
+            imageEncoder: encoder
+        )
+
+        let result = service.convertSingle(
+            url: source,
+            format: .heic,
+            quality: 0.55,
+            recompressIfSameFormat: true
+        )
+
+        #expect(result.status == .converted)
+        #expect(result.destinationURL == source)
+        #expect(result.message == "Recompressed photo.heic in place.")
+        #expect(encoder.convertedInputs.count == 1)
+        #expect(encoder.convertedInputs.first?.0 == source)
+        #expect(encoder.convertedInputs.first?.1 != source)
+        #expect(encoder.convertedInputs.first?.1.lastPathComponent.hasPrefix(".imgchanger-") == true)
+        #expect(fileSystem.replacedItems == [source])
+        #expect(fileSystem.trashedItems.isEmpty)
+    }
+
+    @Test
     func defaultImageEncoderPreservesEmbeddedMetadata() throws {
         let source = try makeTemporaryDirectory().appendingPathComponent("source.jpg")
         let destination = source.deletingLastPathComponent().appendingPathComponent("output.heic")
@@ -296,6 +348,26 @@ struct ImageConversionServiceTests {
         #expect(software == "ImageReformatterTests")
         #expect((properties?[kCGImagePropertyDPIWidth] as? Double) == 144)
         #expect(metadata != nil)
+    }
+
+    @Test
+    func defaultImageEncoderWritesWebPWithBundledEncoder() throws {
+        let root = try makeTemporaryDirectory()
+        let source = root.appendingPathComponent("source.png")
+        let destination = root.appendingPathComponent("output.webp")
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        try writeTestImage(
+            to: source,
+            type: UTType.png.identifier as CFString,
+            metadata: makeTestMetadata(),
+            properties: [:]
+        )
+
+        try DefaultImageEncoder().convertImage(at: source, to: destination, format: .webp, quality: 0.8)
+
+        #expect(FileManager.default.fileExists(atPath: destination.path))
+        #expect(CGImageSourceCreateWithURL(destination as CFURL, nil) != nil)
     }
 
     @Test

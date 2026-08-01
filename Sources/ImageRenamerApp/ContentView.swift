@@ -20,12 +20,12 @@ struct ContentView: View {
     private var controlPanel: some View {
         VStack(alignment: .leading, spacing: 14) {
             Picker("Convert to", selection: $viewModel.selectedFormat) {
-                ForEach(OutputFormat.allCases) { format in
+                ForEach(OutputFormat.availableCases) { format in
                     Text(format.displayName).tag(format)
                 }
             }
             .pickerStyle(.segmented)
-            .frame(maxWidth: 320)
+            .frame(maxWidth: 380)
 
             HStack(spacing: 12) {
                 Text("Quality")
@@ -39,6 +39,10 @@ struct ContentView: View {
                     .frame(width: 44, alignment: .trailing)
                     .foregroundStyle(viewModel.selectedFormat.supportsQuality ? .primary : .secondary)
             }
+
+            Toggle("Recompress files", isOn: $viewModel.recompressFiles)
+                .toggleStyle(.checkbox)
+                .disabled(viewModel.isProcessing)
 
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 12) {

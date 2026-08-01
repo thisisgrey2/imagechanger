@@ -16,7 +16,12 @@ struct SingleImageConversionPipeline: Sendable {
         self.imageEncoder = imageEncoder
     }
 
-    func convertSingle(url: URL, format: OutputFormat, quality: Double) -> ConversionResult {
+    func convertSingle(
+        url: URL,
+        format: OutputFormat,
+        quality: Double,
+        recompressIfSameFormat: Bool
+    ) -> ConversionResult {
         do {
             try fileSystem.materializeItemIfNeeded(at: url)
         } catch {
@@ -58,7 +63,7 @@ struct SingleImageConversionPipeline: Sendable {
             }
         }
 
-        if format.matches(pathExtension: url.pathExtension) {
+        if format.matches(pathExtension: url.pathExtension), !recompressIfSameFormat {
             return skippedResult(
                 sourceURL: url,
                 message: "Already in \(format.displayName) format.",
@@ -67,6 +72,7 @@ struct SingleImageConversionPipeline: Sendable {
         }
 
         let writePlan = ConversionWritePlan(sourceURL: url, format: format, fileSystem: fileSystem)
+        let isInPlaceRecompression = writePlan.destinationURL.standardizedFileURL == url.standardizedFileURL
 
         do {
             try imageEncoder.convertImage(at: url, to: writePlan.writeURL, format: format, quality: quality)
@@ -87,16 +93,22 @@ struct SingleImageConversionPipeline: Sendable {
                 try fileSystem.replaceItem(at: writePlan.destinationURL, with: writePlan.writeURL)
             }
 
-            let resolvedOriginalSize = fileSystem.fileSize(at: url)
             let resultingSize = fileSystem.fileSize(at: writePlan.destinationURL)
-            try fileSystem.trashItem(at: url)
+
+            if !isInPlaceRecompression {
+                try fileSystem.trashItem(at: url)
+            }
 
             return ConversionResult(
                 sourceURL: url,
                 destinationURL: writePlan.destinationURL,
                 status: .converted,
-                message: conversionMessage(for: writePlan.destinationURL, metadataWasPreserved: metadataWasPreserved),
-                originalSizeBytes: resolvedOriginalSize > 0 ? resolvedOriginalSize : originalSize,
+                message: conversionMessage(
+                    for: writePlan.destinationURL,
+                    metadataWasPreserved: metadataWasPreserved,
+                    isInPlaceRecompression: isInPlaceRecompression
+                ),
+                originalSizeBytes: originalSize,
                 resultingSizeBytes: resultingSize
             )
         } catch {
@@ -162,12 +174,24 @@ struct SingleImageConversionPipeline: Sendable {
         }
     }
 
-    private func conversionMessage(for destinationURL: URL, metadataWasPreserved: Bool) -> String {
-        if metadataWasPreserved {
-            return "Converted to \(destinationURL.lastPathComponent) and moved the original to Trash."
+    private func conversionMessage(
+        for destinationURL: URL,
+        metadataWasPreserved: Bool,
+        isInPlaceRecompression: Bool
+    ) -> String {
+        let baseMessage: String
+
+        if isInPlaceRecompression {
+            baseMessage = "Recompressed \(destinationURL.lastPathComponent) in place."
+        } else {
+            baseMessage = "Converted to \(destinationURL.lastPathComponent) and moved the original to Trash."
         }
 
-        return "Converted to \(destinationURL.lastPathComponent) and moved the original to Trash. Some Finder metadata could not be preserved."
+        if metadataWasPreserved {
+            return baseMessage
+        }
+
+        return "\(baseMessage) Some Finder metadata could not be preserved."
     }
 }
 

@@ -15,6 +15,7 @@ APP_BUNDLE_PATH="$DIST_DIR/$APP_NAME.app"
 ZIP_PATH="$DIST_DIR/$APP_NAME.zip"
 CLI_DOC_PATH="$DIST_DIR/${APP_NAME}-CLI.md"
 ICON_SOURCE_PNG="$ROOT_DIR/Assets/AppIcon.png"
+WEBP_ENCODER_DIR="$ROOT_DIR/Vendor/WebPEncoder"
 REQUIRED_TOOLS=(swift sips iconutil xattr codesign ditto mktemp)
 
 require_tool() {
@@ -69,6 +70,8 @@ APP_DIR="$STAGING_DIR/$APP_NAME.app"
 CONTENTS_DIR="$APP_DIR/Contents"
 MACOS_DIR="$CONTENTS_DIR/MacOS"
 RESOURCES_DIR="$CONTENTS_DIR/Resources"
+TOOLS_DIR="$RESOURCES_DIR/Tools"
+FRAMEWORKS_DIR="$RESOURCES_DIR/Frameworks"
 INFO_PLIST="$CONTENTS_DIR/Info.plist"
 ICON_ICNS="$RESOURCES_DIR/AppIcon.icns"
 trap 'rm -rf "$ICONSET_BASE_DIR" "$STAGING_DIR"' EXIT
@@ -76,7 +79,7 @@ trap 'rm -rf "$ICONSET_BASE_DIR" "$STAGING_DIR"' EXIT
 mkdir -p "$DIST_DIR"
 rm -rf "$APP_BUNDLE_PATH"
 rm -f "$ZIP_PATH" "$CLI_DOC_PATH" "$DIST_DIR/.DS_Store"
-mkdir -p "$MACOS_DIR" "$RESOURCES_DIR"
+mkdir -p "$MACOS_DIR" "$RESOURCES_DIR" "$TOOLS_DIR" "$FRAMEWORKS_DIR"
 
 if [[ ! -x "$EXECUTABLE_PATH" ]]; then
   echo "Missing release executable at $EXECUTABLE_PATH" >&2
@@ -86,6 +89,24 @@ fi
 
 cp "$EXECUTABLE_PATH" "$MACOS_DIR/$EXECUTABLE_NAME"
 chmod 755 "$MACOS_DIR/$EXECUTABLE_NAME"
+
+if [[ ! -x "$WEBP_ENCODER_DIR/bin/cwebp" ]]; then
+  echo "Missing bundled WEBP encoder at $WEBP_ENCODER_DIR/bin/cwebp" >&2
+  exit 1
+fi
+
+cp "$WEBP_ENCODER_DIR/bin/cwebp" "$TOOLS_DIR/cwebp"
+chmod 755 "$TOOLS_DIR/cwebp"
+
+webp_encoder_libraries=("$WEBP_ENCODER_DIR"/lib/*.dylib(N))
+if (( ${#webp_encoder_libraries[@]} == 0 )); then
+  echo "Missing bundled WEBP encoder libraries in $WEBP_ENCODER_DIR/lib" >&2
+  exit 1
+fi
+
+cp "${webp_encoder_libraries[@]}" "$FRAMEWORKS_DIR/"
+chmod 755 "$FRAMEWORKS_DIR"/*.dylib
+
 mkdir -p "$ICONSET_DIR"
 
 for size in 16 32 128 256 512; do
@@ -157,7 +178,14 @@ xattr -cr "$APP_DIR"
 codesign --force --deep --sign - "$APP_DIR"
 codesign --verify --deep "$APP_DIR"
 ditto "$APP_DIR" "$APP_BUNDLE_PATH"
-ditto -c -k --sequesterRsrc --keepParent "$APP_DIR" "$ZIP_PATH"
+xattr -cr "$APP_BUNDLE_PATH"
+xattr -d com.apple.FinderInfo "$APP_BUNDLE_PATH" 2>/dev/null || true
+codesign --force --deep --sign - "$APP_BUNDLE_PATH"
+xattr -d com.apple.FinderInfo "$APP_BUNDLE_PATH" 2>/dev/null || true
+codesign --verify --deep "$APP_BUNDLE_PATH"
+ditto -c -k --sequesterRsrc --keepParent "$APP_BUNDLE_PATH" "$ZIP_PATH"
+xattr -cr "$APP_BUNDLE_PATH"
+xattr -d com.apple.FinderInfo "$APP_BUNDLE_PATH" 2>/dev/null || true
 
 cat > "$CLI_DOC_PATH" <<'MARKDOWN'
 # Image Changer CLI
@@ -184,11 +212,11 @@ imagechanger [options] <file-or-folder> ...
 
 ## Options
 
-- `-f, --format <heic|png|jpg>`
+- `-f, --format <heic|webp|png|jpg>`
   - Output format
   - Default: `heic`
 - `-q, --quality <value>`
-  - Quality for `jpg` and `heic`
+  - Quality for `heic`, `webp`, and `jpg`
   - Accepts `40-100` or `0.40-1.00`
   - Default: `85`
 - `-h, --help`
@@ -200,11 +228,13 @@ imagechanger [options] <file-or-folder> ...
 - Supported images are converted in place.
 - Originals go to Trash only after a successful conversion.
 - `png` ignores quality.
+- `webp` output uses the encoder bundled inside the app.
 
 ## Examples
 
 ```bash
 imagechanger --format heic ~/Pictures/inbox
+imagechanger --format webp -q 80 ~/Pictures/screenshots
 imagechanger -f jpg -q 72 ./cover.png ./poster.webp
 imagechanger --help
 ```
