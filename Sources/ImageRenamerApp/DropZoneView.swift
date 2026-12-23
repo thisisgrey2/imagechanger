@@ -27,7 +27,7 @@ struct DropZoneView: View {
                 .padding(24)
             }
             .frame(maxWidth: .infinity)
-            .frame(height: 170)
+            .frame(minHeight: 170, idealHeight: 170, maxHeight: .infinity)
             .onDrop(of: viewModel.dropTypes, isTargeted: $viewModel.isTargeted) { providers in
                 viewModel.handleDrop(providers: providers)
             }

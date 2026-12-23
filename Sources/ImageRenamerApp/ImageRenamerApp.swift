@@ -16,8 +16,8 @@ struct ImageRenamerApp: App {
     var body: some Scene {
         WindowGroup("Image Changer") {
             ContentView(viewModel: viewModel)
-                .frame(width: 570)
+                .frame(minWidth: 570, maxWidth: .infinity, maxHeight: .infinity)
         }
-        .windowResizability(.contentSize)
+        .windowResizability(.contentMinSize)
     }
 }
