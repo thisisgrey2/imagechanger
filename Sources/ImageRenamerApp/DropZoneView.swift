@@ -14,17 +14,12 @@ struct DropZoneView: View {
                     )
             }
             .overlay {
-                VStack(spacing: 10) {
-                    Text("Drop folders or image files")
-                        .font(.title3.weight(.semibold))
-
-                    Text("Files are converted in place. Originals go to Trash only after a successful conversion.")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                        .frame(maxWidth: 420)
-                }
-                .padding(24)
+                Text("Drop folders or image files here to convert them in place. Originals go to Trash only after a successful conversion.")
+                    .font(.callout.monospaced())
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 420)
+                    .padding(24)
             }
             .frame(maxWidth: .infinity)
             .frame(minHeight: 170, idealHeight: 170, maxHeight: .infinity)
