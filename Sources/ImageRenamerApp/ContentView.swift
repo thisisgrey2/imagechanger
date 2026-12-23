@@ -6,9 +6,6 @@ struct ContentView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
-            Text("Image Changer")
-                .font(.system(size: 26, weight: .semibold))
-
             controlPanel
             DropZoneView(viewModel: viewModel)
             summaryPanel
