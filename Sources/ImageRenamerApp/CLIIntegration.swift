@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 
 enum CLICommandConfiguration {
@@ -6,7 +7,12 @@ enum CLICommandConfiguration {
     static let stateFilename = "cli-app-path.txt"
 
     static var defaultWrapperDirectoryURL: URL {
-        URL(fileURLWithPath: "/usr/local/bin", isDirectory: true)
+        let systemDirectory = URL(fileURLWithPath: "/usr/local/bin", isDirectory: true)
+        if FileManager.default.isWritableFile(atPath: systemDirectory.path) {
+            return systemDirectory
+        }
+        return FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent(".local/bin", isDirectory: true)
     }
 
     static var defaultStateFileURL: URL {
@@ -20,31 +26,64 @@ enum CLICommandConfiguration {
 }
 
 enum ImageChangerCLI {
+    @MainActor
     static func runIfNeeded(arguments: [String] = CommandLine.arguments) -> Int32? {
         let rawArguments = Array(arguments.dropFirst())
+        if rawArguments.first == "--cli-open" {
+            guard rawArguments.count >= 3, rawArguments[1] == "--status-file" else {
+                fputs("Missing internal CLI status file.\n", stderr)
+                return 1
+            }
+            let delegate = CLIFileOpenDelegate(
+                arguments: Array(rawArguments.dropFirst(3)),
+                statusURL: URL(fileURLWithPath: rawArguments[2])
+            )
+            NSApplication.shared.setActivationPolicy(.prohibited)
+            NSApplication.shared.delegate = delegate
+            withExtendedLifetime(delegate) { NSApplication.shared.run() }
+            return 1
+        }
+        if rawArguments == ["--install-cli"] {
+            let installer = CLIWrapperInstaller()
+            guard Bundle.main.bundleURL.pathExtension == "app" else {
+                fputs("Run --install-cli using the executable inside ImageChanger.app.\n", stderr)
+                return 1
+            }
+            do {
+                try installer.refreshForCurrentApp(bundleURL: Bundle.main.bundleURL)
+                print("Installed terminal command: \(installer.wrapperURL.path)")
+                return 0
+            } catch {
+                fputs("Could not install the terminal command: \(error.localizedDescription)\n", stderr)
+                return 1
+            }
+        }
         guard rawArguments.first == "--cli" else {
             return nil
         }
 
         let cliArguments = Array(rawArguments.dropFirst())
-        let exitCode = runSynchronously(arguments: cliArguments)
-        return exitCode
-    }
-
-    private static func runSynchronously(arguments: [String]) -> Int32 {
-        let semaphore = DispatchSemaphore(value: 0)
-        let resultBox = CLIExitCodeBox()
-
-        Task {
-            resultBox.value = await run(arguments: arguments)
-            semaphore.signal()
+        do {
+            let options = try CLIOptions(arguments: cliArguments)
+            if options.showsHelp {
+                print(helpText)
+                return 0
+            }
+            return try CLIAppLauncher().run(
+                arguments: options.backgroundArguments,
+                inputURLs: options.inputURLs,
+                bundleURL: Bundle.main.bundleURL
+            )
+        } catch let error as CLIError {
+            fputs("\(error.description)\n\n\(helpText)\n", stderr)
+            return 1
+        } catch {
+            fputs("\(error.localizedDescription)\n", stderr)
+            return 1
         }
-
-        semaphore.wait()
-        return resultBox.value
     }
 
-    private static func run(arguments: [String]) async -> Int32 {
+    static func run(arguments: [String]) async -> Int32 {
         do {
             let options = try CLIOptions(arguments: arguments)
 
@@ -53,12 +92,16 @@ enum ImageChangerCLI {
                 return 0
             }
 
-            let service = ImageConversionService()
+            let service = ImageConversionService(keepOriginals: options.keepOriginals)
             let discoveredURLs = service.expandDroppedItems(options.inputURLs)
 
             guard !discoveredURLs.isEmpty else {
                 fputs("No supported image files were found in the provided paths.\n", stderr)
                 return 1
+            }
+
+            if options.keepOriginals {
+                print("Keeping original images; converted files will be saved alongside them.")
             }
 
             let summary = await service.convert(
@@ -103,12 +146,19 @@ Usage:
 Options:
   -f, --format <heic|webp|png|jpg>   Output format. Defaults to heic.
   -q, --quality <value>             Quality for HEIC/WEBP/JPG. Accepts 40-100 or 0.40-1.00. Defaults to 85.
+  --keep-originals                 Keep originals alongside converted files; no Trash access required.
   -h, --help                    Show this help message.
+
+Setup (bundled executable):
+  ImageChanger.app/Contents/MacOS/ImageRenamerApp --install-cli
+  Installs imagechanger in /usr/local/bin when writable, otherwise ~/.local/bin.
 
 Behavior:
   - Folders are scanned recursively.
+  - macOS opens input folders in a background app process to supply file access.
   - Supported images are converted in place.
   - Originals go to Trash only after a successful conversion.
+  - --keep-originals leaves originals untouched.
   - PNG ignores quality.
   - WEBP output uses the encoder bundled inside the app.
 """
@@ -186,7 +236,11 @@ enum CLIBootstrapper {
         let bundleURL = Bundle.main.bundleURL
 
         Task.detached(priority: .utility) {
-            try? installer.refreshForCurrentApp(bundleURL: bundleURL)
+            do {
+                try installer.refreshForCurrentApp(bundleURL: bundleURL)
+            } catch {
+                fputs("Image Changer could not install its terminal command: \(error.localizedDescription)\n", stderr)
+            }
         }
     }
 }
@@ -196,18 +250,29 @@ private struct CLIOptions {
     let quality: Double
     let inputURLs: [URL]
     let showsHelp: Bool
+    let keepOriginals: Bool
+
+    var backgroundArguments: [String] {
+        // Launch Services does not inherit the terminal's working directory.
+        ["--format", format.rawValue, "--quality", String(quality)]
+            + (keepOriginals ? ["--keep-originals"] : [])
+            + inputURLs.map(\.path)
+    }
 
     init(arguments: [String]) throws {
         var format: OutputFormat = .heic
         var quality: Double = 0.85
         var inputPaths: [String] = []
         var showsHelp = false
+        var keepOriginals = false
 
         var iterator = arguments.makeIterator()
         while let argument = iterator.next() {
             switch argument {
             case "-h", "--help":
                 showsHelp = true
+            case "--keep-originals":
+                keepOriginals = true
             case "-f", "--format":
                 guard let value = iterator.next(), let parsedFormat = OutputFormat(rawValue: value.lowercased()) else {
                     throw CLIError.invalidFormat
@@ -238,6 +303,7 @@ private struct CLIOptions {
         self.quality = quality
         self.inputURLs = inputPaths.map(CLIOptions.url(for:))
         self.showsHelp = showsHelp
+        self.keepOriginals = keepOriginals
     }
 
     private static func parseQuality(_ value: String) -> Double? {
@@ -286,24 +352,6 @@ private enum CLIError: Error {
             return "Unknown option: \(option)"
         case .unavailableFormat(let format):
             return "This Mac cannot write \(format.displayName) images."
-        }
-    }
-}
-
-private final class CLIExitCodeBox: @unchecked Sendable {
-    private let lock = NSLock()
-    private var storedValue: Int32 = 1
-
-    var value: Int32 {
-        get {
-            lock.lock()
-            defer { lock.unlock() }
-            return storedValue
-        }
-        set {
-            lock.lock()
-            storedValue = newValue
-            lock.unlock()
         }
     }
 }

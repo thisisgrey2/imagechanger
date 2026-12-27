@@ -107,6 +107,7 @@ struct AppViewModelTests {
 
 @MainActor
 private final class MockQueueController: ConversionQueueControlling {
+    var onConflict: (() -> Void)?
     var state = QueueStateSnapshot()
     var onStateChange: ((QueueStateSnapshot) -> Void)?
 

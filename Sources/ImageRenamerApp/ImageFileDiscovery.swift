@@ -43,6 +43,7 @@ struct ImageFileDiscovery: Sendable {
 
     private func discoverSynchronously(_ urls: [URL], collector: DiscoveryCollector) {
         for url in urls {
+            guard !Task.isCancelled else { return }
             switch InputFileClassifier.disposition(for: url) {
             case .directory:
                 appendDirectoryContents(at: url, collector: collector)
@@ -97,6 +98,7 @@ struct ImageFileDiscovery: Sendable {
         }
 
         for case let nestedURL as URL in enumerator {
+            guard !Task.isCancelled else { return }
             collector.appendIfUniqueSupportedImage(nestedURL)
         }
     }

@@ -24,14 +24,16 @@ struct ImageConversionService: ImageConversionServing, Sendable {
     init(
         fileSystem: FileSystemServing = DefaultFileSystemService(),
         finderMetadataService: FinderMetadataServing = DefaultFinderMetadataService(),
-        imageEncoder: ImageEncoding = DefaultImageEncoder()
+        imageEncoder: ImageEncoding = DefaultImageEncoder(),
+        keepOriginals: Bool = false
     ) {
         self.fileSystem = fileSystem
         self.discovery = ImageFileDiscovery(fileSystem: fileSystem)
         self.singleImageConverter = SingleImageConversionPipeline(
             fileSystem: fileSystem,
             finderMetadataService: finderMetadataService,
-            imageEncoder: imageEncoder
+            imageEncoder: imageEncoder,
+            keepOriginals: keepOriginals
         )
     }
 
@@ -43,7 +45,9 @@ struct ImageConversionService: ImageConversionServing, Sendable {
         _ urls: [URL],
         onChunk: @escaping @Sendable ([URL]) async -> Void
     ) async {
-        await discovery.discoverDroppedItems(urls, onChunk: onChunk)
+        _ = await WorkLimiter.discovery.run {
+            await discovery.discoverDroppedItems(urls, onChunk: onChunk)
+        }
     }
 
     func fileSizes(for urls: [URL]) -> [String: Int64] {
@@ -66,14 +70,16 @@ struct ImageConversionService: ImageConversionServing, Sendable {
                 break
             }
 
-            let result = autoreleasepool {
-                convertSingle(
-                    url: url,
-                    format: format,
-                    quality: quality,
-                    recompressIfSameFormat: recompressIfSameFormat
-                )
-            }
+            guard let result = await WorkLimiter.conversions.run({
+                autoreleasepool {
+                    convertSingle(
+                        url: url,
+                        format: format,
+                        quality: quality,
+                        recompressIfSameFormat: recompressIfSameFormat
+                    )
+                }
+            }) else { break }
 
             if Task.isCancelled {
                 break

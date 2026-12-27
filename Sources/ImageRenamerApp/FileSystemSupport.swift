@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 
 protocol FileSystemServing: Sendable {
@@ -11,6 +12,15 @@ protocol FileSystemServing: Sendable {
 }
 
 struct DefaultFileSystemService: FileSystemServing {
+    private let primaryTrash: @Sendable (URL) throws -> Void
+
+    init(primaryTrash: @escaping @Sendable (URL) throws -> Void = { url in
+        var resultingURL: NSURL?
+        try FileManager.default.trashItem(at: url, resultingItemURL: &resultingURL)
+    }) {
+        self.primaryTrash = primaryTrash
+    }
+
     func fileExists(atPath path: String) -> Bool {
         FileManager.default.fileExists(atPath: path)
     }
@@ -85,7 +95,89 @@ struct DefaultFileSystemService: FileSystemServing {
     }
 
     func trashItem(at url: URL) throws {
-        var resultingURL: NSURL?
-        try FileManager.default.trashItem(at: url, resultingItemURL: &resultingURL)
+        do {
+            try trashUsingFileManager(at: url)
+        } catch {
+            let failure = error as NSError
+            if failure.domain == NSCocoaErrorDomain,
+               failure.code == CocoaError.fileWriteNoPermission.rawValue {
+                // Release file coordination before Workspace obtains its own.
+                try recycleUsingWorkspace(at: url)
+                return
+            }
+            throw TrashOperationError(underlying: failure)
+        }
+    }
+
+    private func trashUsingFileManager(at url: URL) throws {
+        // iCloud/File Provider owns these items. Coordinate the removal so the
+        // provider can prepare it and supply the current URL before trashing.
+        if FileManager.default.isUbiquitousItem(at: url) {
+            let coordinator = NSFileCoordinator()
+            var coordinationError: NSError?
+            var operationError: Error?
+            coordinator.coordinate(writingItemAt: url, options: .forDeleting, error: &coordinationError) { coordinatedURL in
+                do {
+                    try primaryTrash(coordinatedURL)
+                } catch {
+                    operationError = error
+                }
+            }
+            if let coordinationError { throw coordinationError }
+            if let operationError { throw operationError }
+            return
+        }
+        try primaryTrash(url)
+    }
+
+    private func recycleUsingWorkspace(at url: URL) throws {
+        let result = WorkspaceRecycleResult()
+        DispatchQueue.main.async {
+            NSWorkspace.shared.recycle([url]) { _, error in
+                result.complete(error: error)
+            }
+        }
+        if let error = result.wait() {
+            throw TrashOperationError(underlying: error as NSError)
+        }
+        guard !FileManager.default.fileExists(atPath: url.path) else {
+            throw TrashOperationError(underlying: CocoaError(.fileWriteUnknown) as NSError)
+        }
+    }
+}
+
+private final class WorkspaceRecycleResult: @unchecked Sendable {
+    private let lock = NSLock()
+    private let semaphore = DispatchSemaphore(value: 0)
+    private var error: Error?
+
+    func complete(error: Error?) {
+        lock.lock()
+        self.error = error
+        lock.unlock()
+        semaphore.signal()
+    }
+
+    func wait() -> Error? {
+        while semaphore.wait(timeout: .now() + 0.01) != .success {
+            if Thread.isMainThread {
+                _ = RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.01))
+            }
+        }
+        lock.lock()
+        defer { lock.unlock() }
+        return error
+    }
+}
+
+struct TrashOperationError: LocalizedError {
+    let underlying: NSError
+
+    var errorDescription: String? {
+        var errors = ["\(underlying.domain) \(underlying.code)"]
+        if let cause = underlying.userInfo[NSUnderlyingErrorKey] as? NSError {
+            errors.append("\(cause.domain) \(cause.code)")
+        }
+        return "Could not move the original to Trash: \(underlying.localizedDescription) [\(errors.joined(separator: "; "))]. The original was retained."
     }
 }

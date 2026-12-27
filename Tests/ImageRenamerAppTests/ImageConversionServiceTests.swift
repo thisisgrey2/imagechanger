@@ -198,6 +198,55 @@ struct ImageConversionServiceTests {
     }
 
     @Test
+    func failedTrashRetainsOriginalAndRemovesNewConvertedFile() {
+        let source = URL(fileURLWithPath: "/tmp/trash-failure.png")
+        let destination = source.deletingPathExtension().appendingPathExtension("heic")
+        let fileSystem = MockFileSystem(existingPaths: [source.path])
+        fileSystem.trashError = TrashOperationError(underlying: NSError(
+            domain: NSCocoaErrorDomain,
+            code: CocoaError.fileWriteNoPermission.rawValue,
+            userInfo: [NSUnderlyingErrorKey: POSIXError(.EACCES)]
+        ))
+        let service = ImageConversionService(
+            fileSystem: fileSystem,
+            finderMetadataService: MockFinderMetadataService(),
+            imageEncoder: MockImageEncoder()
+        )
+
+        let result = service.convertSingle(url: source, format: .heic, quality: 0.85)
+
+        #expect(result.status == .failed)
+        #expect(result.message.contains("NSCocoaErrorDomain 513"))
+        #expect(result.message.contains("NSPOSIXErrorDomain 13"))
+        #expect(fileSystem.fileExists(atPath: source.path))
+        #expect(fileSystem.removedItems == [destination])
+    }
+
+    @Test
+    func keepOriginalsConvertsWithoutRequestingTrashAccess() {
+        let source = URL(fileURLWithPath: "/tmp/keep-original.png")
+        let fileSystem = MockFileSystem(existingPaths: [source.path])
+        fileSystem.trashError = CocoaError(.fileWriteNoPermission)
+        let encoder = MockImageEncoder()
+        let service = ImageConversionService(
+            fileSystem: fileSystem,
+            finderMetadataService: MockFinderMetadataService(),
+            imageEncoder: encoder,
+            keepOriginals: true
+        )
+
+        let result = service.convertSingle(url: source, format: .heic, quality: 0.85)
+
+        #expect(result.status == .converted)
+        #expect(result.destinationURL?.pathExtension == "heic")
+        #expect(result.message.contains("kept the original"))
+        #expect(encoder.convertedInputs.count == 1)
+        #expect(fileSystem.fileExists(atPath: source.path))
+        #expect(fileSystem.trashedItems.isEmpty)
+        #expect(fileSystem.removedItems.isEmpty)
+    }
+
+    @Test
     func animatedGifsAreSkippedAndLeftUnchanged() {
         let source = URL(fileURLWithPath: "/tmp/loop.gif")
         let fileSystem = MockFileSystem(fileSizes: [source: 1_500_000])
@@ -390,6 +439,26 @@ struct ImageConversionServiceTests {
         #expect(FileManager.default.fileExists(atPath: destination.path))
         #expect(FileManager.default.fileExists(atPath: source.path) == false)
     }
+
+    @Test
+    func workspaceFallbackTrashesOriginalAfterFileManagerPermissionFailure() throws {
+        let root = try makeTemporaryDirectory()
+        let source = root.appendingPathComponent("source-\(UUID().uuidString).png")
+        let destination = source.deletingPathExtension().appendingPathExtension("heic")
+        defer { try? FileManager.default.removeItem(at: root) }
+        try writeTestImage(to: source, type: UTType.png.identifier as CFString,
+                           metadata: makeTestMetadata(), properties: [:])
+        let fileSystem = DefaultFileSystemService(primaryTrash: { _ in
+            throw CocoaError(.fileWriteNoPermission)
+        })
+
+        let result = ImageConversionService(fileSystem: fileSystem)
+            .convertSingle(url: source, format: .heic, quality: 0.85)
+
+        #expect(result.status == .converted)
+        #expect(CGImageSourceCreateWithURL(destination as CFURL, nil) != nil)
+        #expect(!FileManager.default.fileExists(atPath: source.path))
+    }
 }
 
 private func makeTemporaryDirectory() throws -> URL {
@@ -405,6 +474,7 @@ private final class MockFileSystem: FileSystemServing, @unchecked Sendable {
     var replacedItems: [URL] = []
     var lastReplacementWriteURL: URL?
     var trashedItems: [URL] = []
+    var trashError: Error?
     var fileSizes: [URL: Int64]
 
     init(existingPaths: Set<String> = [], fileSizes: [URL: Int64] = [:]) {
@@ -447,6 +517,7 @@ private final class MockFileSystem: FileSystemServing, @unchecked Sendable {
     }
 
     func trashItem(at url: URL) throws {
+        if let trashError { throw trashError }
         trashedItems.append(url)
     }
 }
@@ -555,5 +626,41 @@ private func writeTestImage(
 
     guard CGImageDestinationFinalize(destination) else {
         throw ImageConversionError.finalizeFailed
+    }
+}
+
+extension ImageConversionServiceTests {
+    @Test @MainActor
+    func sixIndependentWindowsConvertDifferentFolders() async throws {
+        let root = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let windows = (0..<6).map { _ in
+            AppViewModel(queueController: ConversionQueueController(
+                reservations: .shared, conversionService: ImageConversionService(keepOriginals: true)
+            ))
+        }
+        let folders = try windows.indices.map { index in
+            let folder = root.appendingPathComponent("job-\(index)", isDirectory: true)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            windows[index].selectedFormat = index.isMultiple(of: 2) ? .jpg : .heic
+            for item in 0...index {
+                try writeTestImage(to: folder.appendingPathComponent("\(item).png"),
+                                   type: UTType.png.identifier as CFString,
+                                   metadata: makeTestMetadata(), properties: [:])
+            }
+            return folder
+        }
+        let jobs = windows.indices.map { index in
+            Task { await windows[index].startConversion(for: [folders[index]]) }
+        }
+        for job in jobs { await job.value }
+        for (index, window) in windows.enumerated() {
+            #expect(!window.isProcessing)
+            #expect(!window.showConflict)
+            #expect(window.summary.converted == index + 1)
+            #expect(window.totalImages == index + 1)
+            let output = folders[index].appendingPathComponent("0.\(window.selectedFormat.fileExtension)")
+            #expect(FileManager.default.fileExists(atPath: output.path))
+        }
     }
 }

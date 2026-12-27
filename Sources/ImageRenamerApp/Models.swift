@@ -87,7 +87,7 @@ enum ConversionStatus: String, Sendable {
     case failed
 }
 
-struct ConversionResult: Identifiable, Sendable {
+struct ConversionResult: Identifiable, Equatable, Sendable {
     let id = UUID()
     let sourceURL: URL
     let destinationURL: URL?
@@ -121,4 +121,5 @@ struct QueueStateSnapshot: Equatable, Sendable {
     var originalBatchSizeBytes: Int64 = 0
     var currentBatchSizeBytes: Int64 = 0
     var summary = ConversionSummary()
+    var activityLog: [ConversionResult] = []
 }

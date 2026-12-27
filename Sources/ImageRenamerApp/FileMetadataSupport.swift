@@ -53,11 +53,8 @@ struct DefaultFinderMetadataService: FinderMetadataServing {
     func applyMetadata(_ metadata: FileMetadata, to url: URL) throws {
         var values = URLResourceValues()
         values.labelNumber = metadata.labelNumber
+        values.tagNames = metadata.tagNames
         var mutableURL = url
-
-        if #available(macOS 26.0, *) {
-            values.tagNames = metadata.tagNames
-        }
 
         try mutableURL.setResourceValues(values)
 

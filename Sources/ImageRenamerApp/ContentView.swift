@@ -2,16 +2,28 @@ import AppKit
 import SwiftUI
 
 struct ContentView: View {
-    @ObservedObject var viewModel: AppViewModel
+    @State private var isActivityLogExpanded = false
+    @StateObject private var viewModel = AppViewModel()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
             controlPanel
             DropZoneView(viewModel: viewModel)
             summaryPanel
+            activityLog
         }
         .padding(20)
-        .background(Color(nsColor: .windowBackgroundColor))
+        .dismissalConfirmationDialog("Stop conversion and close this window?", shouldPresent: viewModel.isProcessing) {
+            Button("Stop and Close", role: .destructive) { viewModel.cancelConversion() }
+            Button("Keep Converting", role: .cancel) {}
+        } message: {
+            Text("Completed conversions will be kept. Other windows will continue working.")
+        }
+        .alert("Files already in use", isPresented: $viewModel.showConflict) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("This drop overlaps an active folder, input or output. Nothing was added. Try again when the other conversion finishes.")
+        }
     }
 
     private var controlPanel: some View {
@@ -55,14 +67,14 @@ struct ContentView: View {
                 }
 
                 Text("\(viewModel.processedImages) / \(viewModel.totalImages)")
-                    .font(.caption)
+                    .font(.caption.monospaced())
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
             }
 
             VStack(alignment: .leading, spacing: 4) {
                 Text("Saved space")
-                    .font(.caption)
+                    .font(.caption.monospaced())
                     .foregroundStyle(.secondary)
 
                 savedSpaceLine
@@ -82,20 +94,40 @@ struct ContentView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    private var activityLog: some View {
+        DisclosureGroup(isExpanded: $isActivityLogExpanded) {
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 8) {
+                    if viewModel.activityLog.isEmpty {
+                        Text("No files processed yet.")
+                    }
+
+                    ForEach(viewModel.activityLog.reversed()) { result in
+                        Text(verbatim: "[\(result.status.rawValue.uppercased())]  \(result.sourceURL.lastPathComponent)  \(result.sourceURL.deletingLastPathComponent().path)  \(result.message)")
+                            .fixedSize(horizontal: false, vertical: true)
+                            .textSelection(.enabled)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.trailing, 10)
+                .padding(.vertical, 6)
+            }
+            .font(.caption.monospaced())
+            .foregroundStyle(.secondary)
+            .frame(height: 160)
+        } label: {
+            Text("Activity log")
+                .font(.body.bold().monospaced())
+        }
+    }
+
     private var savedSpaceLine: Text {
         guard let savedSpaceSummary = viewModel.savedSpaceSummary else {
-            return bodyText("0")
+            return Text("0").font(.callout.monospaced())
         }
 
-        return bodyText("Original size ") +
-            valueText(savedSpaceSummary.originalSizeText) +
-            bodyText(", Converted size ") +
-            valueText(savedSpaceSummary.convertedSizeText) +
-            bodyText(". Total savings ") +
-            valueText(savedSpaceSummary.savingsPercentText) +
-            bodyText("% (") +
-            valueText(savedSpaceSummary.savingsSizeText) +
-            bodyText(")")
+        return Text("Original size \(valueText(savedSpaceSummary.originalSizeText)), Converted size \(valueText(savedSpaceSummary.convertedSizeText)). Total savings \(valueText(savedSpaceSummary.savingsPercentText))% (\(valueText(savedSpaceSummary.savingsSizeText)))")
+            .font(.callout.monospaced())
     }
 
     private var neutralBadgeBackground: Color {
@@ -131,12 +163,8 @@ struct ContentView: View {
         )
     }
 
-    private func bodyText(_ value: String) -> Text {
-        Text(value).font(.callout)
-    }
-
     private func valueText(_ value: String) -> Text {
-        Text(value).font(.callout).monospacedDigit()
+        Text(value).monospacedDigit()
     }
 }
 
@@ -148,11 +176,11 @@ private struct SummaryBadge: View {
     var body: some View {
         HStack(spacing: 8) {
             Text(title)
-                .font(.body.weight(.semibold))
+                .font(.body.weight(.semibold).monospaced())
                 .foregroundStyle(style.foregroundColor)
 
             Text("\(count)")
-                .font(.body.weight(.semibold))
+                .font(.body.weight(.semibold).monospaced())
                 .monospacedDigit()
                 .foregroundStyle(style.foregroundColor)
         }

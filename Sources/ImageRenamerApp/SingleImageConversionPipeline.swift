@@ -5,15 +5,18 @@ struct SingleImageConversionPipeline: Sendable {
     private let fileSystem: FileSystemServing
     private let finderMetadataService: FinderMetadataServing
     private let imageEncoder: ImageEncoding
+    private let keepOriginals: Bool
 
     init(
         fileSystem: FileSystemServing,
         finderMetadataService: FinderMetadataServing,
-        imageEncoder: ImageEncoding
+        imageEncoder: ImageEncoding,
+        keepOriginals: Bool = false
     ) {
         self.fileSystem = fileSystem
         self.finderMetadataService = finderMetadataService
         self.imageEncoder = imageEncoder
+        self.keepOriginals = keepOriginals
     }
 
     func convertSingle(
@@ -95,7 +98,7 @@ struct SingleImageConversionPipeline: Sendable {
 
             let resultingSize = fileSystem.fileSize(at: writePlan.destinationURL)
 
-            if !isInPlaceRecompression {
+            if !isInPlaceRecompression && !keepOriginals {
                 try fileSystem.trashItem(at: url)
             }
 
@@ -183,6 +186,8 @@ struct SingleImageConversionPipeline: Sendable {
 
         if isInPlaceRecompression {
             baseMessage = "Recompressed \(destinationURL.lastPathComponent) in place."
+        } else if keepOriginals {
+            baseMessage = "Converted to \(destinationURL.lastPathComponent) and kept the original."
         } else {
             baseMessage = "Converted to \(destinationURL.lastPathComponent) and moved the original to Trash."
         }
@@ -195,7 +200,7 @@ struct SingleImageConversionPipeline: Sendable {
     }
 }
 
-private struct ConversionWritePlan {
+struct ConversionWritePlan {
     private static let maxPreferredFilenameBytes = 180
 
     let destinationURL: URL
@@ -221,7 +226,7 @@ private struct ConversionWritePlan {
             .appendingPathComponent(temporaryFileName)
     }
 
-    private static func destinationURL(for sourceURL: URL, format: OutputFormat) -> URL {
+    static func destinationURL(for sourceURL: URL, format: OutputFormat) -> URL {
         let preferredDestinationURL = sourceURL.deletingPathExtension().appendingPathExtension(format.fileExtension)
 
         if preferredDestinationURL.lastPathComponent.lengthOfBytes(using: .utf8) <= maxPreferredFilenameBytes {

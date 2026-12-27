@@ -8,13 +8,12 @@ EXECUTABLE_NAME="ImageRenamerApp"
 BUILD_CONFIGURATION="${BUILD_CONFIGURATION:-release}"
 SKIP_BUILD="${SKIP_BUILD:-0}"
 BUNDLE_IDENTIFIER="${BUNDLE_IDENTIFIER:-com.grey.imagechanger}"
-BUNDLE_SHORT_VERSION="${BUNDLE_SHORT_VERSION:-1.0}"
-BUNDLE_VERSION="${BUNDLE_VERSION:-1}"
+BUNDLE_SHORT_VERSION="${BUNDLE_SHORT_VERSION:-1.1.0}"
+BUNDLE_VERSION="${BUNDLE_VERSION:-3}"
 DIST_DIR="$ROOT_DIR/dist"
 APP_BUNDLE_PATH="$DIST_DIR/$APP_NAME.app"
-ZIP_PATH="$DIST_DIR/$APP_NAME.zip"
 CLI_DOC_PATH="$DIST_DIR/${APP_NAME}-CLI.md"
-ICON_SOURCE_PNG="$ROOT_DIR/Assets/AppIcon.png"
+ICON_SOURCE="$ROOT_DIR/Assets/Appicon.heic"
 WEBP_ENCODER_DIR="$ROOT_DIR/Vendor/WebPEncoder"
 REQUIRED_TOOLS=(swift sips iconutil xattr codesign ditto mktemp)
 
@@ -34,16 +33,16 @@ if [[ ! -x /usr/libexec/PlistBuddy ]]; then
   exit 1
 fi
 
-if [[ ! -f "$ICON_SOURCE_PNG" ]]; then
-  echo "Missing app icon source PNG at $ICON_SOURCE_PNG" >&2
+if [[ ! -f "$ICON_SOURCE" ]]; then
+  echo "Missing app icon source at $ICON_SOURCE" >&2
   exit 1
 fi
 
-ICON_WIDTH="$(sips -g pixelWidth "$ICON_SOURCE_PNG" | awk '/pixelWidth:/ {print $2}')"
-ICON_HEIGHT="$(sips -g pixelHeight "$ICON_SOURCE_PNG" | awk '/pixelHeight:/ {print $2}')"
+ICON_WIDTH="$(sips -g pixelWidth "$ICON_SOURCE" | awk '/pixelWidth:/ {print $2}')"
+ICON_HEIGHT="$(sips -g pixelHeight "$ICON_SOURCE" | awk '/pixelHeight:/ {print $2}')"
 
 if [[ -z "$ICON_WIDTH" || -z "$ICON_HEIGHT" ]]; then
-  echo "Could not determine icon dimensions for $ICON_SOURCE_PNG" >&2
+  echo "Could not determine icon dimensions for $ICON_SOURCE" >&2
   exit 1
 fi
 
@@ -77,8 +76,7 @@ ICON_ICNS="$RESOURCES_DIR/AppIcon.icns"
 trap 'rm -rf "$ICONSET_BASE_DIR" "$STAGING_DIR"' EXIT
 
 mkdir -p "$DIST_DIR"
-rm -rf "$APP_BUNDLE_PATH"
-rm -f "$ZIP_PATH" "$CLI_DOC_PATH" "$DIST_DIR/.DS_Store"
+rm -f "$CLI_DOC_PATH" "$DIST_DIR/.DS_Store"
 mkdir -p "$MACOS_DIR" "$RESOURCES_DIR" "$TOOLS_DIR" "$FRAMEWORKS_DIR"
 
 if [[ ! -x "$EXECUTABLE_PATH" ]]; then
@@ -110,12 +108,12 @@ chmod 755 "$FRAMEWORKS_DIR"/*.dylib
 mkdir -p "$ICONSET_DIR"
 
 for size in 16 32 128 256 512; do
-  sips -z "$size" "$size" "$ICON_SOURCE_PNG" --out "$ICONSET_DIR/icon_${size}x${size}.png" >/dev/null
+  sips -s format png -z "$size" "$size" "$ICON_SOURCE" --out "$ICONSET_DIR/icon_${size}x${size}.png" >/dev/null
 done
 
 for size in 16 32 128 256 512; do
   double_size=$((size * 2))
-  sips -z "$double_size" "$double_size" "$ICON_SOURCE_PNG" --out "$ICONSET_DIR/icon_${size}x${size}@2x.png" >/dev/null
+  sips -s format png -z "$double_size" "$double_size" "$ICON_SOURCE" --out "$ICONSET_DIR/icon_${size}x${size}@2x.png" >/dev/null
 done
 
 cat > "$ICONSET_DIR/Contents.json" <<'JSON'
@@ -167,25 +165,25 @@ cat > "$INFO_PLIST" <<'PLIST'
   <key>CFBundleVersion</key>
   <string>${BUNDLE_VERSION}</string>
   <key>LSMinimumSystemVersion</key>
-  <string>13.0</string>
-  <key>NSHighResolutionCapable</key>
-  <true/>
+  <string>27.0</string>
 </dict>
 </plist>
 PLIST
 
-xattr -cr "$APP_DIR"
+# Keep the XML heredoc quoted, then write the configured values as plist data.
+/usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $BUNDLE_IDENTIFIER" "$INFO_PLIST"
+/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $BUNDLE_SHORT_VERSION" "$INFO_PLIST"
+/usr/libexec/PlistBuddy -c "Set :CFBundleVersion $BUNDLE_VERSION" "$INFO_PLIST"
+
 codesign --force --deep --sign - "$APP_DIR"
-codesign --verify --deep "$APP_DIR"
-ditto "$APP_DIR" "$APP_BUNDLE_PATH"
-xattr -cr "$APP_BUNDLE_PATH"
+codesign --verify --deep --strict "$APP_DIR"
+
+# The app bundle is the only distribution artifact.
+rm -rf "$APP_BUNDLE_PATH"
+ditto --noextattr --noqtn "$APP_DIR" "$APP_BUNDLE_PATH"
+# File Provider may reapply Finder metadata after copying the strictly verified bundle.
 xattr -d com.apple.FinderInfo "$APP_BUNDLE_PATH" 2>/dev/null || true
-codesign --force --deep --sign - "$APP_BUNDLE_PATH"
-xattr -d com.apple.FinderInfo "$APP_BUNDLE_PATH" 2>/dev/null || true
-codesign --verify --deep "$APP_BUNDLE_PATH"
-ditto -c -k --sequesterRsrc --keepParent "$APP_BUNDLE_PATH" "$ZIP_PATH"
-xattr -cr "$APP_BUNDLE_PATH"
-xattr -d com.apple.FinderInfo "$APP_BUNDLE_PATH" 2>/dev/null || true
+codesign --verify --deep --strict=symlinks "$APP_BUNDLE_PATH"
 
 cat > "$CLI_DOC_PATH" <<'MARKDOWN'
 # Image Changer CLI
@@ -193,14 +191,14 @@ cat > "$CLI_DOC_PATH" <<'MARKDOWN'
 `Image Changer` installs its terminal command automatically when the app is launched.
 
 - Command name: `imagechanger`
-- Wrapper path: `/usr/local/bin/imagechanger`
+- Wrapper path: `/usr/local/bin/imagechanger` when writable, otherwise `~/.local/bin/imagechanger`
 - Behavior: the wrapper forwards all arguments to the CLI bundled inside the current `.app`
 
 ## How it works
 
 1. Launch `Image Changer` once.
 2. The app saves its current bundle path in persistent settings.
-3. The app creates or refreshes `/usr/local/bin/imagechanger`.
+3. The app creates or refreshes the wrapper in `/usr/local/bin` when writable, otherwise `~/.local/bin`.
 4. If the app is moved and launched again, the saved path and wrapper are updated automatically.
 5. If the wrapper is run after the app has been deleted or moved away, the wrapper deletes itself and prints a friendly recovery message.
 
@@ -221,12 +219,28 @@ imagechanger [options] <file-or-folder> ...
   - Default: `85`
 - `-h, --help`
   - Show help
+- `--keep-originals`
+  - Save converted images alongside originals without requiring Trash access
+
+## Install without opening the GUI
+
+```bash
+"/path/to/ImageChanger.app/Contents/MacOS/ImageRenamerApp" --install-cli
+```
+
+If the command is installed in `~/.local/bin`, that directory must be on your shell's `PATH`.
+Setup failures are reported rather than silently ignored.
 
 ## Behavior
 
+- The CLI opens input folders through macOS in a background app process, supplying the same folder access as a Finder drop. No app window is shown.
+- For individual images, the containing folder is opened for access and only the specified images are processed.
+- Relative input paths are resolved using the terminal's working directory before launch.
+- Conversion output and the exit status return to the terminal. Failed conversions exit with status 1.
 - Folders are scanned recursively.
 - Supported images are converted in place.
 - Originals go to Trash only after a successful conversion.
+- `--keep-originals` preserves originals when converting protected or shared files.
 - `png` ignores quality.
 - `webp` output uses the encoder bundled inside the app.
 
@@ -234,13 +248,26 @@ imagechanger [options] <file-or-folder> ...
 
 ```bash
 imagechanger --format heic ~/Pictures/inbox
+imagechanger --format heic --keep-originals ~/Pictures/inbox
 imagechanger --format webp -q 80 ~/Pictures/screenshots
 imagechanger -f jpg -q 72 ./cover.png ./poster.webp
 imagechanger --help
 ```
 MARKDOWN
 
+
+# Apply the transparent Finder icon after signing and final metadata cleanup.
+/usr/bin/swift - "$APP_BUNDLE_PATH" <<'FINDER_ICON' || exit 1
+import AppKit
+let app = URL(fileURLWithPath: CommandLine.arguments[1])
+let icon = app.appendingPathComponent("Contents/Resources/AppIcon.icns")
+guard let image = NSImage(contentsOf: icon),
+      NSWorkspace.shared.setIcon(image, forFile: app.path, options: []) else {
+    fputs("Failed to apply Finder icon from \(icon.path)\n", stderr)
+    exit(1)
+}
+FINDER_ICON
+
 echo "Packaged app:"
 echo "  $APP_BUNDLE_PATH"
-echo "  $ZIP_PATH"
 echo "  $CLI_DOC_PATH"

@@ -2,6 +2,7 @@ import Foundation
 
 @MainActor
 protocol ConversionQueueControlling: AnyObject {
+    var onConflict: (() -> Void)? { get set }
     var state: QueueStateSnapshot { get }
     var onStateChange: ((QueueStateSnapshot) -> Void)? { get set }
 
@@ -14,6 +15,10 @@ final class ConversionQueueController: ConversionQueueControlling {
     private static let defaultPublishThrottleNanoseconds: UInt64 = 75_000_000
 
     var onStateChange: ((QueueStateSnapshot) -> Void)?
+
+    var onConflict: (() -> Void)?
+    private let reservations: DropReservations
+    private let owner = UUID()
 
     private(set) var state = QueueStateSnapshot() {
         didSet {
@@ -34,9 +39,11 @@ final class ConversionQueueController: ConversionQueueControlling {
     private var isCancellationRequested = false
 
     init(
+        reservations: DropReservations = DropReservations(),
         conversionService: ImageConversionServing = ImageConversionService(),
         publishThrottleNanoseconds: UInt64 = defaultPublishThrottleNanoseconds
     ) {
+        self.reservations = reservations
         self.conversionService = conversionService
         self.publishThrottleNanoseconds = publishThrottleNanoseconds
     }
@@ -48,6 +55,14 @@ final class ConversionQueueController: ConversionQueueControlling {
             if !state.isProcessing && pendingBatches.isEmpty && discoveryTasks.isEmpty {
                 replaceInternalState(with: QueueStateSnapshot(), publishImmediately: true)
             }
+            return
+        }
+
+        if isCancellationRequested {
+            await currentConversionTask?.value
+        }
+        guard reservations.reserve(candidateURLs, format: format, owner: owner) else {
+            onConflict?()
             return
         }
 
@@ -67,6 +82,7 @@ final class ConversionQueueController: ConversionQueueControlling {
             await service.discoverDroppedItems(candidateURLs) { urls in
                 guard !Task.isCancelled else { return }
                 await progressSink.enqueueDiscovered(
+                    id: discoveryID,
                     urls: urls,
                     format: format,
                     quality: quality,
@@ -82,6 +98,7 @@ final class ConversionQueueController: ConversionQueueControlling {
     }
 
     func cancel() {
+        guard currentConversionTask != nil else { return }
         isCancellationRequested = true
         pendingBatches.removeAll()
         discoveryTasks.values.forEach { $0.cancel() }
@@ -97,6 +114,7 @@ final class ConversionQueueController: ConversionQueueControlling {
             return
         }
 
+        internalState.activityLog.append(result)
         internalState.processedImages += 1
         internalState.originalBatchSizeBytes += result.originalSizeBytes
         internalState.currentBatchSizeBytes += result.resultingSizeBytes
@@ -113,8 +131,8 @@ final class ConversionQueueController: ConversionQueueControlling {
         schedulePublishIfNeeded()
     }
 
-    fileprivate func enqueueDiscovered(urls: [URL], format: OutputFormat, quality: Double, recompressIfSameFormat: Bool) {
-        guard !urls.isEmpty else {
+    fileprivate func enqueueDiscovered(id: UUID, urls: [URL], format: OutputFormat, quality: Double, recompressIfSameFormat: Bool) {
+        guard discoveryTasks[id] != nil, !urls.isEmpty else {
             return
         }
 
@@ -130,7 +148,7 @@ final class ConversionQueueController: ConversionQueueControlling {
     }
 
     fileprivate func discoveryDidFinish(id: UUID) {
-        discoveryTasks.removeValue(forKey: id)
+        guard discoveryTasks.removeValue(forKey: id) != nil else { return }
         if discoveryTasks.isEmpty && pendingBatches.isEmpty {
             publishIfNeededImmediately()
         }
@@ -143,6 +161,7 @@ final class ConversionQueueController: ConversionQueueControlling {
         }
 
         if discoveryTasks.isEmpty {
+            processingDidFinish()
             return nil
         }
 
@@ -151,7 +170,8 @@ final class ConversionQueueController: ConversionQueueControlling {
         }
     }
 
-    fileprivate func processingDidFinish() {
+    private func processingDidFinish() {
+        reservations.release(owner)
         currentConversionTask = nil
         clearQueueState()
         isCancellationRequested = false
@@ -170,10 +190,9 @@ final class ConversionQueueController: ConversionQueueControlling {
         let service = conversionService
         let progressSink = QueueProgressSink(controller: self)
         let conversionTask = Task.detached(priority: .userInitiated) {
-            while !Task.isCancelled {
-                let nextBatch = await progressSink.nextBatch()
-                guard let nextBatch else { break }
-
+            // Even after cancellation, let nextBatch retire the job and release
+            // its paths atomically, before another drop can start.
+            while let nextBatch = await progressSink.nextBatch() {
                 _ = await service.convert(
                     urls: nextBatch.urls,
                     format: nextBatch.format,
@@ -183,8 +202,6 @@ final class ConversionQueueController: ConversionQueueControlling {
                     await progressSink.send(result)
                 }
             }
-
-            await progressSink.finishProcessing()
         }
 
         currentConversionTask = conversionTask
@@ -203,6 +220,7 @@ final class ConversionQueueController: ConversionQueueControlling {
 
         if discoveryTasks.isEmpty {
             nextBatchContinuation = nil
+            processingDidFinish()
             continuation.resume(returning: nil)
         }
     }
@@ -282,8 +300,9 @@ private final class QueueProgressSink: @unchecked Sendable {
         await controller?.apply(result: result)
     }
 
-    func enqueueDiscovered(urls: [URL], format: OutputFormat, quality: Double, recompressIfSameFormat: Bool) async {
+    func enqueueDiscovered(id: UUID, urls: [URL], format: OutputFormat, quality: Double, recompressIfSameFormat: Bool) async {
         await controller?.enqueueDiscovered(
+            id: id,
             urls: urls,
             format: format,
             quality: quality,
@@ -297,9 +316,5 @@ private final class QueueProgressSink: @unchecked Sendable {
 
     func nextBatch() async -> PendingBatch? {
         await controller?.nextBatch()
-    }
-
-    func finishProcessing() async {
-        await controller?.processingDidFinish()
     }
 }

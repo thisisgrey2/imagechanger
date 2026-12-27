@@ -6,6 +6,7 @@ final class AppViewModel: ObservableObject {
     @Published var selectedFormat: OutputFormat = .heic
     @Published var quality: Double = 0.85
     @Published var recompressFiles = false
+    @Published var showConflict = false
     @Published var isTargeted = false
     @Published var isProcessing = false
     @Published var totalImages = 0
@@ -16,8 +17,11 @@ final class AppViewModel: ObservableObject {
 
     private let queueController: ConversionQueueControlling
 
-    init(queueController: ConversionQueueControlling = ConversionQueueController()) {
+    init(queueController: ConversionQueueControlling = ConversionQueueController(reservations: .shared)) {
         self.queueController = queueController
+        queueController.onConflict = { [weak self] in
+            self?.showConflict = true
+        }
         apply(queueState: queueController.state)
         queueController.onStateChange = { [weak self] state in
             self?.apply(queueState: state)
@@ -26,6 +30,10 @@ final class AppViewModel: ObservableObject {
 
     var dropTypes: [UTType] {
         [.fileURL]
+    }
+
+    var activityLog: [ConversionResult] {
+        queueController.state.activityLog
     }
 
     var progressValue: Double {
@@ -88,19 +96,8 @@ final class AppViewModel: ObservableObject {
     }
 
     nonisolated private static func loadURL(from provider: NSItemProvider, completion: @escaping @Sendable (URL?) -> Void) {
-        provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
-            if let data = item as? Data,
-               let url = URL(dataRepresentation: data, relativeTo: nil) {
-                completion(url)
-                return
-            }
-
-            if let url = item as? URL {
-                completion(url)
-                return
-            }
-
-            completion(nil)
+        _ = provider.loadObject(ofClass: URL.self) { url, _ in
+            completion(url)
         }
     }
 

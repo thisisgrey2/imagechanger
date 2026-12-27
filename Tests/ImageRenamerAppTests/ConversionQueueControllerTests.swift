@@ -5,6 +5,42 @@ import Testing
 @MainActor
 struct ConversionQueueControllerTests {
     @Test
+    func cancellingOneWindowKeepsReservationsUntilItsWorkerStops() async {
+        let reservations = DropReservations()
+        let firstGate = ResultGate()
+        let secondGate = ResultGate()
+        func window(_ name: String, gate: ResultGate) -> AppViewModel {
+            let service = MockConversionService(results: (1...2).map { index in
+                .init(sourceURL: testURL("\(name)/\(index).png"), destinationURL: nil,
+                      status: .converted, message: "ok", originalSizeBytes: 10, resultingSizeBytes: 8)
+            }, gate: gate)
+            return AppViewModel(queueController: ConversionQueueController(
+                reservations: reservations, conversionService: service
+            ))
+        }
+        let first = window("a", gate: firstGate)
+        let second = window("b", gate: secondGate)
+        let firstJob = Task { await first.startConversion(for: [testURL("a")]) }
+        await waitUntil { first.processedImages == 1 }
+        #expect(!second.isProcessing && second.totalImages == 0)
+        let secondJob = Task { await second.startConversion(for: [testURL("b")]) }
+        await waitUntil { second.processedImages == 1 }
+        first.cancelConversion()
+        #expect(second.isProcessing)
+        await second.startConversion(for: [testURL("a/1.png")])
+        #expect(second.showConflict)
+        await firstGate.releaseOne()
+        await firstJob.value
+        #expect(reservations.reserve([testURL("a")], format: .jpg, owner: UUID()))
+        await secondGate.releaseOne()
+        await secondJob.value
+        #expect(first.activityLog.map(\.sourceURL) == [testURL("a/1.png")])
+        #expect(second.activityLog.map(\.sourceURL) == [testURL("b/1.png"), testURL("b/2.png")])
+        #expect(second.summary.converted == 2)
+        #expect(first.summary.converted == 1)
+    }
+
+    @Test
     func firstEnqueueStartsProcessingAndUpdatesProgress() async {
         let gate = ResultGate()
         let results: [ConversionResult] = [
@@ -20,6 +56,7 @@ struct ConversionQueueControllerTests {
 
         await waitUntil { controller.state.processedImages == 1 }
         #expect(controller.state.isProcessing)
+        #expect(controller.state.activityLog == [results[0]])
         #expect(controller.state.totalImages == 2)
         #expect(controller.state.summary == ConversionSummary(converted: 1, skipped: 0, failed: 0))
 
@@ -27,6 +64,7 @@ struct ConversionQueueControllerTests {
         await task.value
 
         #expect(controller.state.isProcessing == false)
+        #expect(controller.state.activityLog == results)
         #expect(controller.state.processedImages == 2)
         #expect(controller.state.summary == ConversionSummary(converted: 1, skipped: 1, failed: 0))
     }
