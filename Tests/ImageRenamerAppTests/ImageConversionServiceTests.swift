@@ -5,6 +5,31 @@ import UniformTypeIdentifiers
 @testable import ImageRenamerApp
 
 struct ImageConversionServiceTests {
+    @Test(arguments: ["image.jpg", ".image.jpg"])
+    func conversionMakesHiddenOutputVisible(filename: String) throws {
+        let folder = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        var source = folder.appendingPathComponent(filename)
+        try writeTestImage(to: source, type: UTType.jpeg.identifier as CFString,
+                           metadata: makeTestMetadata(), properties: [:])
+        var values = URLResourceValues()
+        values.tagNames = ["Client"]
+        values.isHidden = true
+        values.contentModificationDate = Date(timeIntervalSince1970: 1700000000)
+        try source.setResourceValues(values)
+        let pipeline = SingleImageConversionPipeline(
+            fileSystem: DefaultFileSystemService(), finderMetadataService: DefaultFinderMetadataService(),
+            imageEncoder: DefaultImageEncoder(), keepOriginals: true
+        )
+        let result = pipeline.convertSingle(url: source, format: .jpg, quality: 0.8, recompressIfSameFormat: true)
+        #expect(result.status == .converted)
+        let output = folder.appendingPathComponent("image.jpg")
+        let info = try output.resourceValues(forKeys: [.isHiddenKey, .tagNamesKey, .contentModificationDateKey])
+        #expect(info.isHidden == false)
+        #expect(info.tagNames == ["Client"])
+        #expect(info.contentModificationDate == values.contentModificationDate)
+    }
+
     @Test
     func outputFormatMappingsAreCorrect() {
         #expect(OutputFormat.png.fileExtension == "png")
@@ -503,6 +528,8 @@ private final class MockFileSystem: FileSystemServing, @unchecked Sendable {
         existingPaths.remove(url.path)
         fileSizes[url] = nil
     }
+
+    func ensureVisible(at url: URL) throws {}
 
     func replaceItem(at originalURL: URL, with newURL: URL) throws {
         replacedItems.append(originalURL)

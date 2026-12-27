@@ -8,6 +8,7 @@ protocol FileSystemServing: Sendable {
     func enumerator(at url: URL, includingPropertiesForKeys keys: [URLResourceKey]?) -> FileManager.DirectoryEnumerator?
     func removeItem(at url: URL) throws
     func replaceItem(at originalURL: URL, with newURL: URL) throws
+    func ensureVisible(at url: URL) throws
     func trashItem(at url: URL) throws
 }
 
@@ -88,6 +89,22 @@ struct DefaultFileSystemService: FileSystemServing {
 
     func removeItem(at url: URL) throws {
         try FileManager.default.removeItem(at: url)
+    }
+
+    func ensureVisible(at url: URL) throws {
+        // Read fresh properties after replacement, not the previous file's cached values.
+        var output = URL(fileURLWithPath: url.path)
+        if try output.resourceValues(forKeys: [.isHiddenKey]).isHidden == false { return }
+
+        var values = URLResourceValues()
+        values.isHidden = false
+        try output.setResourceValues(values)
+        output.removeAllCachedResourceValues()
+        guard try output.resourceValues(forKeys: [.isHiddenKey]).isHidden == false else {
+            throw CocoaError(.fileWriteUnknown, userInfo: [
+                NSLocalizedDescriptionKey: "Could not make \(url.lastPathComponent) visible in Finder."
+            ])
+        }
     }
 
     func replaceItem(at originalURL: URL, with newURL: URL) throws {

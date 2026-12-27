@@ -96,6 +96,7 @@ struct SingleImageConversionPipeline: Sendable {
                 try fileSystem.replaceItem(at: writePlan.destinationURL, with: writePlan.writeURL)
             }
 
+            try fileSystem.ensureVisible(at: writePlan.destinationURL)
             let resultingSize = fileSystem.fileSize(at: writePlan.destinationURL)
 
             if !isInPlaceRecompression && !keepOriginals {
@@ -208,7 +209,16 @@ struct ConversionWritePlan {
     let destinationExists: Bool
 
     init(sourceURL: URL, format: OutputFormat, fileSystem: FileSystemServing) {
-        let destinationURL = Self.destinationURL(for: sourceURL, format: format)
+        var destinationURL = Self.destinationURL(for: sourceURL, format: format)
+        // Finder always hides dotfiles. Avoid overwriting a visible sibling.
+        if destinationURL.lastPathComponent.hasPrefix(".") {
+            let name = String(destinationURL.lastPathComponent.drop(while: { $0 == "." }))
+            let folder = destinationURL.deletingLastPathComponent()
+            destinationURL = folder.appendingPathComponent(name)
+            if fileSystem.fileExists(atPath: destinationURL.path) {
+                destinationURL = folder.appendingPathComponent("\(UUID().uuidString)-\(name)")
+            }
+        }
         let destinationExists = fileSystem.fileExists(atPath: destinationURL.path)
 
         self.destinationURL = destinationURL
